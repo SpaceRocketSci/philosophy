@@ -3,23 +3,51 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <meta name="theme-color" content="#f7f5ef">
+    <meta name="theme-color" content="#faf8f3">
     <meta name="description" content="Текстове, идеи и разговори за философията и живота.">
     <title>Философия · Текстове и идеи</title>
     <link rel="stylesheet" href="site.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   </head>
   <body>
+    <div id="read-progress" aria-hidden="true"></div>
     <header class="site-header">
-      <a class="site-brand" href="./">Философия</a>
-      <div class="site-header-actions"><nav id="site-nav" aria-label="Публикувани страници"></nav><button id="theme-toggle" class="theme-toggle" type="button" aria-label="Включи тъмна тема" title="Смени темата"><span aria-hidden="true">☾</span></button></div>
+      <div class="site-header-inner">
+        <a class="site-brand" href="./">
+          <span class="brand-glyph" aria-hidden="true">φ</span>
+          <span class="brand-text">Философия</span>
+        </a>
+        <div class="site-header-actions">
+          <nav id="site-nav" aria-label="Публикувани страници"></nav>
+          <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Включи тъмна тема" title="Смени темата">
+            <span aria-hidden="true">☾</span>
+          </button>
+        </div>
+      </div>
     </header>
+
     <main id="site-content" aria-live="polite">
-      <p>Зареждане…</p>
+      <div class="site-skeleton">
+        <div class="skeleton-line w-40"></div>
+        <div class="skeleton-line w-80 h-lg"></div>
+        <div class="skeleton-line w-60"></div>
+      </div>
     </main>
-    <footer>Място за текстове и идеи.</footer>
+
+    <footer class="site-footer">
+      <div class="site-footer-inner">
+        <div class="footer-brand">
+          <span class="brand-glyph small" aria-hidden="true">φ</span>
+          <span id="footer-copy">Място за текстове и идеи.</span>
+        </div>
+        <div class="footer-meta">
+          <a href="../" class="footer-cms-link">Вход за редактори →</a>
+        </div>
+      </div>
+    </footer>
+
     <script src="site.js" defer></script>
   </body>
 </html>

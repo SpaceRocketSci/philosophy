@@ -1,0 +1,351 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { api } from '../api.js';
+import StudioEditor from './StudioEditor.jsx';
+import VsCodeIde from './VsCodeIde.jsx';
+
+export default function PageEditorModal({ item, user, onClose, onSaved, flash }) {
+  const draftKey = `${user.id}-${item?.id || 'new'}`;
+  const localKey = `pages-cms-draft:${draftKey}`;
+
+  function readLocal() {
+    try {
+      return JSON.parse(localStorage.getItem(localKey) || 'null');
+    } catch {
+      return null;
+    }
+  }
+
+  const initial = readLocal() || {};
+  const [draft, setDraft] = useState(() => ({
+    title: initial.title ?? item?.title ?? '',
+    slug: initial.slug ?? item?.slug ?? '',
+    summary: initial.summary ?? item?.summary ?? '',
+    template: initial.template ?? item?.template ?? 'Default',
+    status: initial.status ?? item?.status === 'published',
+    content: initial.content ?? item?.content ?? '',
+  }));
+
+  const [mode, setMode] = useState('wysiwyg'); // 'wysiwyg' | 'ide' | 'preview'
+  const [previewDevice, setPreviewDevice] = useState('desktop');
+  const [localError, setLocalError] = useState('');
+  const [saveState, setSaveState] = useState(
+    initial.title
+      ? initial._synced
+        ? 'Черновата е запазена на сървъра'
+        : 'Черновата е на това устройство'
+      : 'Всички промени са запазени'
+  );
+  const [saving, setSaving] = useState(false);
+  const [theme, setTheme] = useState(() => localStorage.getItem('cms-editor-theme') || 'light');
+
+  const draftRef = useRef(draft);
+  const dirtyRef = useRef(Boolean(initial.title && !initial._synced));
+  const revisionRef = useRef(0);
+
+  function updateDraft(patch) {
+    const next = { ...draftRef.current, ...patch };
+    delete next._synced;
+    draftRef.current = next;
+    setDraft(next);
+    dirtyRef.current = true;
+    revisionRef.current++;
+    setSaveState('Запазено локално');
+    try {
+      localStorage.setItem(localKey, JSON.stringify(next));
+    } catch {
+      setSaveState('Локалното хранилище е пълно');
+      setLocalError('Не успях да запазя черновата в този браузър.');
+    }
+  }
+
+  async function saveDraft() {
+    const snapshot = draftRef.current;
+    if (!snapshot.title.trim()) throw Error('Добави заглавие, за да запазя черновата на сървъра.');
+    const revision = revisionRef.current;
+    setSaveState('Изпращане на черновата…');
+    await api(`/drafts/${encodeURIComponent(draftKey)}`, {
+      method: 'PUT',
+      body: {
+        ...snapshot,
+        pageId: item?.id || null,
+        status: snapshot.status ? 'published' : 'draft',
+      },
+    });
+    if (revision === revisionRef.current) {
+      dirtyRef.current = false;
+      const synced = { ...snapshot, _synced: true };
+      draftRef.current = synced;
+      try {
+        localStorage.setItem(localKey, JSON.stringify(synced));
+      } catch {}
+      setSaveState(
+        `Запазено на сървъра · ${new Date().toLocaleTimeString('bg-BG', { hour: '2-digit', minute: '2-digit' })}`
+      );
+    } else {
+      setSaveState('Има нови промени за запис');
+    }
+    return true;
+  }
+
+  useEffect(() => {
+    if (initial.title) return;
+    api(`/drafts/${encodeURIComponent(draftKey)}`)
+      .then((result) => {
+        if (dirtyRef.current) return;
+        const remote = result.draft;
+        const next = { ...remote, status: remote.status === 'published', _synced: true };
+        draftRef.current = next;
+        setDraft(next);
+        try {
+          localStorage.setItem(localKey, JSON.stringify(next));
+        } catch {}
+        setSaveState('Възстановена чернова от сървъра');
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (dirtyRef.current) {
+        saveDraft().catch((error) => {
+          setSaveState('Неуспешно изпращане · черновата е локално запазена');
+          setLocalError(error.message);
+        });
+      }
+    }, 180000);
+    const onHidden = () => {
+      if (document.visibilityState === 'hidden' && dirtyRef.current) saveDraft().catch(() => {});
+    };
+    const onBeforeUnload = (event) => {
+      if (!dirtyRef.current) return;
+      saveDraft().catch(() => {});
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    document.addEventListener('visibilitychange', onHidden);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', onHidden);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, []);
+
+  function field(name) {
+    return {
+      name,
+      value: draft[name] ?? '',
+      onChange: (event) => updateDraft({ [name]: event.target.value }),
+    };
+  }
+
+  async function closeEditor() {
+    if (dirtyRef.current && draftRef.current.title.trim()) {
+      try {
+        await saveDraft();
+      } catch (error) {
+        setLocalError(error.message);
+        return;
+      }
+    }
+    onClose();
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    if (!draftRef.current.title.trim()) {
+      setLocalError('Моля, въведете заглавие на страницата.');
+      return;
+    }
+    setLocalError('');
+    setSaving(true);
+    const body = {
+      ...draftRef.current,
+      content: draftRef.current.content,
+      status: draftRef.current.status ? 'published' : 'draft',
+    };
+    try {
+      const page = await api(item ? `/pages/${item.id}` : '/pages', {
+        method: item ? 'PUT' : 'POST',
+        body,
+      });
+      if (user.role === 'editor') {
+        await api(`/pages/${page.id}/review`, { method: 'POST', body: {} });
+      }
+      try {
+        await api(`/drafts/${encodeURIComponent(draftKey)}`, { method: 'DELETE' });
+      } catch {}
+      localStorage.removeItem(localKey);
+      dirtyRef.current = false;
+      onSaved();
+      flash(user.role === 'editor' ? 'Страницата е изпратена за одобрение.' : 'Страницата е запазена.');
+    } catch (error) {
+      setLocalError(error.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const pageSettingsSidebar = (
+    <div className="wp-page-settings">
+      <div className="wp-settings-group">
+        <h4>Публикуване</h4>
+        <label className="field">
+          <span>Статус</span>
+          <select
+            value={draft.status ? 'published' : 'draft'}
+            disabled={user.role === 'editor'}
+            onChange={(e) => updateDraft({ status: e.target.value === 'published' })}
+          >
+            <option value="draft">Чернова</option>
+            <option value="published">Публикувана</option>
+          </select>
+        </label>
+        <div className="cms-editor-save-state">{saveState}</div>
+        <button
+          type="button"
+          className="btn btn-light btn-small"
+          style={{ width: '100%', marginTop: 8 }}
+          onClick={() => saveDraft().catch((e) => setLocalError(e.message))}
+        >
+          Запази чернова на сървъра
+        </button>
+      </div>
+
+      <div className="wp-settings-group">
+        <h4>Настройки на страницата</h4>
+        <div className="field">
+          <label>Адрес (slug)</label>
+          <input placeholder="primer-slug" {...field('slug')} />
+        </div>
+        <div className="field">
+          <label>Шаблон</label>
+          <input placeholder="Default" {...field('template')} />
+        </div>
+        <div className="field">
+          <label>Кратко описание</label>
+          <textarea rows={3} placeholder="Кратко резюме за страницата..." {...field('summary')} />
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <form className={`cms-studio-page ${theme}`} onSubmit={save}>
+      {/* Unified Studio Header */}
+      <header className="cms-editor-top">
+        <div className="cms-top-left">
+          <button type="button" className="btn btn-light btn-small" onClick={closeEditor}>
+            ← Назад
+          </button>
+          <input
+            className="cms-header-title-input"
+            placeholder="Заглавие на страницата..."
+            required
+            {...field('title')}
+          />
+        </div>
+
+        {/* Mode Switcher: Studio WYSIWYG | VS Code IDE | Preview */}
+        <div className="cms-mode-switcher" role="tablist">
+          <button
+            type="button"
+            className={mode === 'wysiwyg' ? 'active' : ''}
+            onClick={() => setMode('wysiwyg')}
+          >
+            <i className="fa-solid fa-wand-magic-sparkles" />
+            <span>Студио (WYSIWYG)</span>
+          </button>
+          <button
+            type="button"
+            className={mode === 'ide' ? 'active' : ''}
+            onClick={() => setMode('ide')}
+          >
+            <i className="fa-solid fa-code" />
+            <span>VS Code IDE</span>
+          </button>
+          <button
+            type="button"
+            className={mode === 'preview' ? 'active' : ''}
+            onClick={() => setMode('preview')}
+          >
+            <i className="fa-solid fa-eye" />
+            <span>Преглед</span>
+          </button>
+        </div>
+
+        <div className="cms-editor-actions">
+          <span className="cms-editor-save-state" title={saveState}>
+            ● {saveState}
+          </span>
+          <button
+            type="button"
+            className="btn btn-light btn-small"
+            onClick={() => {
+              const next = theme === 'light' ? 'dark' : 'light';
+              setTheme(next);
+              localStorage.setItem('cms-editor-theme', next);
+            }}
+            title="Смени темата на студиото"
+          >
+            {theme === 'light' ? '☾' : '☀'}
+          </button>
+          <button className="btn btn-primary btn-small" disabled={saving}>
+            {saving ? 'Запазване…' : user.role === 'editor' ? 'Изпрати за одобрение' : 'Запази'}
+          </button>
+        </div>
+      </header>
+
+      {localError && <div className="cms-editor-error-banner">{localError}</div>}
+
+      {/* Workspace Body */}
+      <div className="cms-studio-body">
+        {mode === 'wysiwyg' && (
+          <StudioEditor
+            value={draft.content}
+            onChange={(content) => updateDraft({ content })}
+            sidebarContent={pageSettingsSidebar}
+          />
+        )}
+
+        {mode === 'ide' && (
+          <VsCodeIde
+            mode="page"
+            value={draft.content}
+            onChange={(content) => updateDraft({ content })}
+            meta={draft}
+            onMetaChange={updateDraft}
+            height="calc(100vh - 58px)"
+          />
+        )}
+
+        {mode === 'preview' && (
+          <div className="builder-preview">
+            <div className="builder-devicebar">
+              {[
+                ['desktop', 'fa-desktop', 'Desktop'],
+                ['tablet', 'fa-tablet-screen-button', 'Tablet'],
+                ['mobile', 'fa-mobile-screen-button', 'Mobile'],
+              ].map(([id, icon, label]) => (
+                <button
+                  type="button"
+                  key={id}
+                  className={previewDevice === id ? 'active' : ''}
+                  onClick={() => setPreviewDevice(id)}
+                >
+                  <i className={`fa-solid ${icon}`} /> {label}
+                </button>
+              ))}
+            </div>
+            <iframe
+              title="Преглед на страницата"
+              className={`preview-frame ${previewDevice}`}
+              sandbox="allow-same-origin"
+              srcDoc={`<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:32px;font-family:'DM Sans',system-ui,sans-serif;color:#1b1e1a;line-height:1.6}</style></head><body>${draft.content || ''}</body></html>`}
+            />
+          </div>
+        )}
+      </div>
+    </form>
+  );
+}

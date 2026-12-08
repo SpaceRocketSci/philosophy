@@ -1,0 +1,512 @@
+import React, { useEffect, useRef, useState } from 'react';
+import grapesjs from 'grapesjs';
+import presetWebpage from 'grapesjs-preset-webpage';
+import blocksBasic from 'grapesjs-blocks-basic';
+import blocksFlexbox from 'grapesjs-blocks-flexbox';
+import formsPlugin from 'grapesjs-plugin-forms';
+import navbarPlugin from 'grapesjs-navbar';
+import exportPlugin from 'grapesjs-plugin-export';
+import gradientPlugin from 'grapesjs-style-gradient';
+import 'grapesjs/dist/css/grapes.min.css';
+
+const GOOGLE_SITES_LAYOUTS = [
+  {
+    id: 'hero-philosophy',
+    label: 'Hero Банер',
+    desc: 'Заглавие, подзаглавие и бутон',
+    preview: 'hero',
+    html: `<section style="padding:64px 32px;text-align:center;background:#faf8f3;border-radius:16px;margin-bottom:28px;border:1px solid #e4e1d6">
+      <p style="text-transform:uppercase;letter-spacing:2px;font-size:11px;font-weight:700;color:#9c4a31;margin:0 0 12px">ФИЛОСОФСКО ЕСЕ</p>
+      <h1 style="font-size:44px;line-height:1.1;margin:0 0 16px;color:#1b1e1a">За смисъла и мълчанието</h1>
+      <p style="max-width:600px;margin:0 auto 24px;font-size:18px;line-height:1.6;color:#5c6158">Кратко въведение към идеята на текста, което приканва читателя да размишлява.</p>
+      <a href="#more" style="display:inline-block;padding:12px 26px;background:#9c4a31;color:#ffffff;border-radius:999px;text-decoration:none;font-weight:600;font-size:14px">Прочети нататък</a>
+    </section>`,
+  },
+  {
+    id: 'two-col-media',
+    label: 'Текст + Картина',
+    desc: 'Две балансирани колони',
+    preview: 'two-col',
+    html: `<section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:32px;align-items:center;padding:32px 0">
+      <div>
+        <h2 style="font-size:28px;margin:0 0 12px;color:#1b1e1a">Основна теза</h2>
+        <p style="font-size:16px;line-height:1.7;color:#40443d;margin:0 0 16px">Тук можеш да развиеш мисълта си в ясна структура, съчетавайки текст и визуален акцент.</p>
+        <a href="#" style="color:#9c4a31;font-weight:600;text-decoration:underline">Научи повече →</a>
+      </div>
+      <div style="background:#eef0eb;border-radius:14px;padding:48px 24px;text-align:center;color:#73766c;border:1px dashed #c8cdc2">
+        <p style="margin:0;font-size:14px">Място за изображение или илюстрация</p>
+      </div>
+    </section>`,
+  },
+  {
+    id: 'three-cards',
+    label: '3 Карти',
+    desc: 'Три ключови понятия или стълба',
+    preview: 'three-cards',
+    html: `<section style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:20px;padding:24px 0">
+      <div style="padding:24px;background:#ffffff;border:1px solid #e4e1d6;border-radius:14px">
+        <h3 style="margin:0 0 8px;font-size:20px;color:#1b1e1a">I. Познание</h3>
+        <p style="margin:0;font-size:15px;line-height:1.6;color:#5c6158">Какво можем да знаем със сигурност и къде са границите на опита.</p>
+      </div>
+      <div style="padding:24px;background:#ffffff;border:1px solid #e4e1d6;border-radius:14px">
+        <h3 style="margin:0 0 8px;font-size:20px;color:#1b1e1a">II. Етика</h3>
+        <p style="margin:0;font-size:15px;line-height:1.6;color:#5c6158">Как да действаме справедливо и отговорно в света с другите.</p>
+      </div>
+      <div style="padding:24px;background:#ffffff;border:1px solid #e4e1d6;border-radius:14px">
+        <h3 style="margin:0 0 8px;font-size:20px;color:#1b1e1a">III. Естетика</h3>
+        <p style="margin:0;font-size:15px;line-height:1.6;color:#5c6158">Как преживяваме красотата, формата и творческото въображение.</p>
+      </div>
+    </section>`,
+  },
+  {
+    id: 'quote-callout',
+    label: 'Философски цитат',
+    desc: 'Изящен акцент с автор',
+    preview: 'quote',
+    html: `<blockquote style="margin:32px 0;padding:24px 28px;border-left:4px solid #9c4a31;background:#faf8f3;border-radius:0 12px 12px 0">
+      <p style="margin:0 0 10px;font-size:22px;line-height:1.5;font-style:italic;color:#1b1e1a">„Неизследваният живот не си струва да бъде живян.“</p>
+      <footer style="font-size:13px;font-weight:600;color:#9c4a31;font-style:normal">— Сократ</footer>
+    </blockquote>`,
+  },
+  {
+    id: 'callout-box',
+    label: 'Важна бележка',
+    desc: 'Цветен информационен блок',
+    preview: 'callout',
+    html: `<div style="padding:20px 24px;background:#edf5f0;border:1px solid #c5dfd0;border-radius:12px;margin:24px 0">
+      <strong style="display:block;color:#1a6951;margin-bottom:6px;font-size:15px">Ключова идея</strong>
+      <p style="margin:0;color:#274439;font-size:15px;line-height:1.6">Използвай този блок за определения, резюмета или въпроси за дискусия.</p>
+    </div>`,
+  },
+];
+
+const QUICK_BLOCKS = [
+  { id: 'heading', icon: 'fa-heading', label: 'Заглавие', html: '<h2 style="font-size:32px;margin:24px 0 12px">Ново заглавие</h2>' },
+  { id: 'paragraph', icon: 'fa-paragraph', label: 'Абзац', html: '<p style="font-size:17px;line-height:1.75;margin:0 0 16px">Започни да пишеш своя текст тук. Кликни два пъти за директна редакция.</p>' },
+  { id: 'button', icon: 'fa-square-check', label: 'Бутон', html: '<a href="#" style="display:inline-block;padding:12px 22px;background:#1a6951;color:#ffffff;border-radius:8px;text-decoration:none;font-weight:600;font-size:14px">Действие</a>' },
+  { id: 'divider', icon: 'fa-minus', label: 'Разделител', html: '<hr style="border:0;border-top:1px solid #d8dcd6;margin:32px auto;width:60%"/>' },
+  { id: 'list', icon: 'fa-list-ul', label: 'Списък', html: '<ul style="padding-left:22px;line-height:1.8"><li>Първа философска теза</li><li>Втора философска теза</li><li>Трета философска теза</li></ul>' },
+  { id: 'table', icon: 'fa-table', label: 'Таблица', html: '<table style="width:100%;border-collapse:collapse;margin:20px 0"><thead><tr><th style="border:1px solid #dce2de;padding:10px;background:#f4f6f4;text-align:left">Понятие</th><th style="border:1px solid #dce2de;padding:10px;background:#f4f6f4;text-align:left">Определение</th></tr></thead><tbody><tr><td style="border:1px solid #dce2de;padding:10px">Епистемология</td><td style="border:1px solid #dce2de;padding:10px">Теория на познанието</td></tr></tbody></table>' },
+];
+
+const SITE_THEME_PRESETS = [
+  { id: 'classical', name: 'Класическа философия', swatch: ['#faf8f3', '#9c4a31', '#1b1e1a'], font: 'Georgia, serif', bg: '#faf8f3', text: '#1b1e1a' },
+  { id: 'modern', name: 'Модерен минимализъм', swatch: ['#ffffff', '#1a6951', '#1d2926'], font: 'Manrope, sans-serif', bg: '#ffffff', text: '#1d2926' },
+  { id: 'editorial', name: 'Академичен вестник', swatch: ['#f4f5f7', '#2b4c7e', '#1e2430'], font: 'DM Sans, sans-serif', bg: '#f4f5f7', text: '#1e2430' },
+  { id: 'nocturne', name: 'Тъмен кабинет', swatch: ['#171a1f', '#df9476', '#edf0f4'], font: 'Georgia, serif', bg: '#171a1f', text: '#edf0f4' },
+];
+
+export default function StudioEditor({ value, onChange, sidebarContent }) {
+  const hostRef = useRef(null);
+  const editorRef = useRef(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+
+  const [leftTab, setLeftTab] = useState('insert'); // insert | layers | themes
+  const [rightTab, setRightTab] = useState('design'); // design | page
+  const [leftCollapsed, setLeftCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [device, setDevice] = useState('Desktop');
+  const [zoom, setZoom] = useState(100);
+  const [showOutlines, setShowOutlines] = useState(true);
+  const [activeTheme, setActiveTheme] = useState('classical');
+
+  useEffect(() => {
+    if (!hostRef.current) return;
+
+    const doc = new DOMParser().parseFromString(value || '<p></p>', 'text/html');
+    const styleEl = doc.querySelector('style[data-cms-style], style');
+    const html = doc.body.innerHTML.replace(/<style[\s\S]*?<\/style>/gi, '') || '<p></p>';
+
+    const ed = grapesjs.init({
+      container: hostRef.current,
+      height: '100%',
+      width: 'auto',
+      storageManager: false,
+      plugins: [presetWebpage, blocksBasic, blocksFlexbox, formsPlugin, navbarPlugin, exportPlugin, gradientPlugin],
+      panels: { defaults: [] },
+      deviceManager: {
+        devices: [
+          { name: 'Desktop', width: '' },
+          { name: 'Tablet', width: '768px', widthMedia: '992px' },
+          { name: 'Mobile', width: '375px', widthMedia: '480px' },
+        ],
+      },
+      blockManager: {
+        appendTo: '.studio-gjs-blocks',
+        blocks: [
+          {
+            id: 'section',
+            label: 'Секция',
+            category: 'Структура',
+            content: '<section style="padding:48px 24px"><h2>Нова секция</h2><p>Добави съдържание тук.</p></section>',
+          },
+          {
+            id: 'text',
+            label: 'Текст',
+            category: 'Основни',
+            content: '<p>Напиши текст…</p>',
+          },
+          {
+            id: 'image',
+            label: 'Изображение',
+            category: 'Основни',
+            content: { type: 'image' },
+          },
+          {
+            id: 'button',
+            label: 'Бутон',
+            category: 'Основни',
+            content: '<a href="#" style="display:inline-block;padding:12px 20px;background:#1a6951;color:white;border-radius:8px;text-decoration:none">Бутон</a>',
+          },
+          {
+            id: 'columns',
+            label: 'Две колони',
+            category: 'Структура',
+            content: '<div style="display:grid;grid-template-columns:1fr 1fr;gap:24px"><div><h3>Колона 1</h3><p>Съдържание</p></div><div><h3>Колона 2</h3><p>Съдържание</p></div></div>',
+          },
+        ],
+      },
+      selectorManager: { appendTo: '.studio-gjs-selectors' },
+      layerManager: { appendTo: '.studio-gjs-layers' },
+      traitManager: { appendTo: '.studio-gjs-traits' },
+      styleManager: {
+        appendTo: '.studio-gjs-styles',
+        sectors: [
+          {
+            name: 'Разположение и размери',
+            open: true,
+            properties: ['display', 'position', 'width', 'max-width', 'height', 'margin', 'padding', 'gap'],
+          },
+          {
+            name: 'Типография',
+            open: true,
+            properties: [
+              {
+                property: 'font-family',
+                type: 'select',
+                options: [
+                  { id: 'Cormorant Garamond, Georgia, serif', label: 'Cormorant Garamond' },
+                  { id: 'Manrope, sans-serif', label: 'Manrope' },
+                  { id: 'DM Sans, sans-serif', label: 'DM Sans' },
+                  { id: 'Georgia, serif', label: 'Georgia' },
+                  { id: 'Arial, sans-serif', label: 'Arial' },
+                ],
+              },
+              'font-size',
+              'font-weight',
+              'line-height',
+              'color',
+              'text-align',
+            ],
+          },
+          {
+            name: 'Запълване и рамка',
+            open: false,
+            properties: ['background-color', 'border', 'border-radius', 'box-shadow', 'opacity'],
+          },
+        ],
+      },
+      canvas: {
+        styles: [
+          'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap',
+        ],
+      },
+      components: html,
+      style: styleEl?.textContent || '',
+    });
+
+    editorRef.current = ed;
+
+    // Enable component outlines by default (Figma frame feel)
+    ed.runCommand('sw-visibility');
+
+    const sync = () => {
+      const css = ed.getCss();
+      const bodyHtml = ed.getHtml();
+      onChangeRef.current(css ? `<style data-cms-style>${css}</style>${bodyHtml}` : bodyHtml);
+    };
+    ed.on('update', sync);
+
+    return () => {
+      editorRef.current = null;
+      ed.destroy();
+    };
+  }, []);
+
+  function insertHtml(htmlSnippet) {
+    const ed = editorRef.current;
+    if (!ed) return;
+    const selected = ed.getSelected();
+    if (selected && selected.is('wrapper') === false) {
+      const parent = selected.parent();
+      const idx = parent ? parent.components().indexOf(selected) : -1;
+      if (parent && idx >= 0) {
+        const added = parent.components().add(htmlSnippet, { at: idx + 1 });
+        if (added) ed.select(added);
+        return;
+      }
+    }
+    const added = ed.getWrapper().append(htmlSnippet);
+    if (added?.[0]) ed.select(added[0]);
+  }
+
+  function toggleOutlines() {
+    const ed = editorRef.current;
+    if (!ed) return;
+    if (showOutlines) ed.stopCommand('sw-visibility');
+    else ed.runCommand('sw-visibility');
+    setShowOutlines(!showOutlines);
+  }
+
+  function applyThemePreset(preset) {
+    setActiveTheme(preset.id);
+    const ed = editorRef.current;
+    if (!ed) return;
+    const wrapper = ed.getWrapper();
+    wrapper.addStyle({
+      'font-family': preset.font,
+      'background-color': preset.bg,
+      color: preset.text,
+      padding: '24px',
+    });
+  }
+
+  function handleZoom(nextZoom) {
+    setZoom(nextZoom);
+    editorRef.current?.Canvas.setZoom(nextZoom);
+  }
+
+  return (
+    <div className="studio-shell">
+      {/* Top Figma-style Studio Toolbar */}
+      <div className="studio-toolbar">
+        <div className="studio-tool-group">
+          <button
+            type="button"
+            className="studio-icon-btn"
+            title="Върни (Undo)"
+            onClick={() => editorRef.current?.UndoManager.undo()}
+          >
+            <i className="fa-solid fa-rotate-left" />
+          </button>
+          <button
+            type="button"
+            className="studio-icon-btn"
+            title="Повтори (Redo)"
+            onClick={() => editorRef.current?.UndoManager.redo()}
+          >
+            <i className="fa-solid fa-rotate-right" />
+          </button>
+          <span className="studio-divider" />
+          <button
+            type="button"
+            className={`studio-icon-btn ${showOutlines ? 'active' : ''}`}
+            title="Контури на рамките (Figma Outlines)"
+            onClick={toggleOutlines}
+          >
+            <i className="fa-solid fa-vector-square" />
+          </button>
+          <button
+            type="button"
+            className="studio-icon-btn"
+            title="Вмъкни бърз блок"
+            onClick={() => {
+              setLeftCollapsed(false);
+              setLeftTab('insert');
+            }}
+          >
+            <i className="fa-solid fa-plus" />
+          </button>
+        </div>
+
+        <div className="studio-tool-group studio-devices">
+          {[
+            ['Desktop', 'fa-desktop', 'Десктоп'],
+            ['Tablet', 'fa-tablet-screen-button', 'Таблет'],
+            ['Mobile', 'fa-mobile-screen-button', 'Мобилен'],
+          ].map(([name, icon, label]) => (
+            <button
+              key={name}
+              type="button"
+              className={`studio-device-btn ${device === name ? 'active' : ''}`}
+              title={label}
+              onClick={() => {
+                setDevice(name);
+                editorRef.current?.setDevice(name);
+              }}
+            >
+              <i className={`fa-solid ${icon}`} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="studio-tool-group">
+          <select
+            className="studio-zoom-select"
+            value={zoom}
+            onChange={(e) => handleZoom(Number(e.target.value))}
+            title="Мащаб на платното"
+          >
+            <option value={75}>75%</option>
+            <option value={100}>100%</option>
+            <option value={125}>125%</option>
+          </select>
+          <button
+            type="button"
+            className="studio-icon-btn"
+            title="Ляв панел"
+            onClick={() => setLeftCollapsed(!leftCollapsed)}
+          >
+            <i className="fa-solid fa-table-columns" />
+          </button>
+          <button
+            type="button"
+            className="studio-icon-btn"
+            title="Десен инспектор"
+            onClick={() => setRightCollapsed(!rightCollapsed)}
+          >
+            <i className="fa-solid fa-sliders" />
+          </button>
+        </div>
+      </div>
+
+      {/* Main 3-Pane Studio Workspace */}
+      <div className="studio-workspace">
+        {/* Left Sidebar: Google Sites Insert + WordPress Blocks + Figma Layers */}
+        <aside className={`studio-left ${leftCollapsed ? 'collapsed' : ''}`}>
+          {!leftCollapsed && (
+            <>
+              <nav className="studio-tabs">
+                {[
+                  ['insert', 'fa-cubes', 'Вмъкни'],
+                  ['layers', 'fa-layer-group', 'Слоеве'],
+                  ['themes', 'fa-palette', 'Теми'],
+                ].map(([id, icon, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={leftTab === id ? 'active' : ''}
+                    onClick={() => setLeftTab(id)}
+                  >
+                    <i className={`fa-solid ${icon}`} />
+                    <span>{label}</span>
+                  </button>
+                ))}
+              </nav>
+
+              <div className="studio-panel-scroll">
+                <div className={leftTab === 'insert' ? '' : 'studio-hidden'}>
+                  <div className="studio-section-title">Бързи блокове (Gutenberg)</div>
+                  <div className="studio-quick-grid">
+                    {QUICK_BLOCKS.map((b) => (
+                      <button
+                        key={b.id}
+                        type="button"
+                        className="studio-quick-card"
+                        onClick={() => insertHtml(b.html)}
+                      >
+                        <i className={`fa-solid ${b.icon}`} />
+                        <span>{b.label}</span>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="studio-section-title">Оформления (Google Sites)</div>
+                  <div className="studio-layouts-list">
+                    {GOOGLE_SITES_LAYOUTS.map((layout) => (
+                      <button
+                        key={layout.id}
+                        type="button"
+                        className="studio-layout-card"
+                        onClick={() => insertHtml(layout.html)}
+                      >
+                        <div className={`layout-wireframe wf-${layout.preview}`} aria-hidden="true">
+                          <span /><span /><span />
+                        </div>
+                        <div className="layout-meta">
+                          <strong>{layout.label}</strong>
+                          <small>{layout.desc}</small>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="studio-section-title">Всички елементи (Drag & Drop)</div>
+                  <div className="studio-gjs-blocks" />
+                </div>
+
+                <div className={leftTab === 'layers' ? 'studio-gjs-layers' : 'studio-hidden'} />
+
+                <div className={leftTab === 'themes' ? 'studio-themes-list' : 'studio-hidden'}>
+                  <div className="studio-section-title">Визуални теми (Google Sites)</div>
+                  {SITE_THEME_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className={`studio-theme-card ${activeTheme === preset.id ? 'active' : ''}`}
+                      onClick={() => applyThemePreset(preset)}
+                    >
+                      <div className="theme-swatches">
+                        {preset.swatch.map((c, idx) => (
+                          <span key={idx} style={{ background: c }} />
+                        ))}
+                      </div>
+                      <div className="theme-info">
+                        <strong>{preset.name}</strong>
+                        <small>{preset.font.split(',')[0]}</small>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </>
+          )}
+        </aside>
+
+        {/* Center Figma Artboard Canvas */}
+        <div className="studio-canvas-wrap">
+          <div ref={hostRef} className="studio-gjs-host" />
+        </div>
+
+        {/* Right Sidebar: Figma Design Inspector + WordPress Page Settings */}
+        <aside className={`studio-right ${rightCollapsed ? 'collapsed' : ''}`}>
+          {!rightCollapsed && (
+            <>
+              <nav className="studio-tabs two-up">
+                <button
+                  type="button"
+                  className={rightTab === 'design' ? 'active' : ''}
+                  onClick={() => setRightTab('design')}
+                >
+                  <i className="fa-solid fa-pen-ruler" />
+                  <span>Дизайн (Figma)</span>
+                </button>
+                <button
+                  type="button"
+                  className={rightTab === 'page' ? 'active' : ''}
+                  onClick={() => setRightTab('page')}
+                >
+                  <i className="fa-solid fa-file-lines" />
+                  <span>Страница (WP)</span>
+                </button>
+              </nav>
+
+              <div className="studio-panel-scroll">
+                <div className={rightTab === 'design' ? '' : 'studio-hidden'}>
+                  <div className="studio-gjs-selectors" />
+                  <div className="studio-gjs-traits" />
+                  <div className="studio-gjs-styles" />
+                </div>
+                <div className={rightTab === 'page' ? 'studio-page-settings' : 'studio-hidden'}>
+                  {sidebarContent}
+                </div>
+              </div>
+            </>
+          )}
+        </aside>
+      </div>
+    </div>
+  );
+}
