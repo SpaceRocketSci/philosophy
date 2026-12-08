@@ -31,6 +31,9 @@ const DEFAULT_EXTENSIONS = [
   { id: 'snippets', name: 'Philosophy Snippets', publisher: 'philosophy', desc: 'Готови философски блокове, цитати и секции.', installed: true },
   { id: 'brackets', name: 'Bracket Pair Colorizer', publisher: 'vscode', desc: 'Цветно оцветяване на скоби и нива.', installed: true },
   { id: 'minimap', name: 'Code Minimap Pro', publisher: 'vscode', desc: 'Навигационна карта на кода отдясно.', installed: true },
+  { id: 'indent', name: 'Indent Rainbow & Guides', publisher: 'oderwat', desc: 'Водещи линии за отстъпите в кода.', installed: true },
+  { id: 'emmet', name: 'Emmet Live', publisher: 'vscode', desc: 'Бързо писане на HTML и CSS съкращения.', installed: false },
+  { id: 'theme-hc', name: 'High Contrast Plus', publisher: 'vscode', desc: 'Повишен контраст за по-ясна четливост.', installed: false },
 ];
 
 const SNIPPETS = [
@@ -100,7 +103,15 @@ export default function VsCodeIde({
   const [ctxMenu, setCtxMenu] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
-  const [extensions, setExtensions] = useState(DEFAULT_EXTENSIONS);
+  const [extensions, setExtensions] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('vsc-extensions') || 'null');
+      return Array.isArray(saved) ? saved : DEFAULT_EXTENSIONS;
+    } catch {
+      return DEFAULT_EXTENSIONS;
+    }
+  });
+  const [detachedPreview, setDetachedPreview] = useState(false);
   const [termLines, setTermLines] = useState(['Philosophy CMS Terminal (v1.0) — напиши "help" за команди.']);
   const [termInput, setTermInput] = useState('');
 
@@ -207,6 +218,16 @@ export default function VsCodeIde({
   function formatCurrentFile() {
     if (!isExtEnabled('prettier')) return;
     monacoEditorRef.current?.getAction('editor.action.formatDocument')?.run();
+  }
+
+  function downloadFile(filename, content) {
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   function runTerminalCmd(e) {
@@ -552,9 +573,15 @@ export default function VsCodeIde({
                         type="button"
                         className={`vsc-ext-btn ${ext.installed ? 'installed' : ''}`}
                         onClick={() =>
-                          setExtensions((prev) =>
-                            prev.map((x) => (x.id === ext.id ? { ...x, installed: !x.installed } : x))
-                          )
+                          setExtensions((prev) => {
+                            const next = prev.map((x) =>
+                              x.id === ext.id ? { ...x, installed: !x.installed } : x
+                            );
+                            try {
+                              localStorage.setItem('vsc-extensions', JSON.stringify(next));
+                            } catch {}
+                            return next;
+                          })
                         }
                       >
                         {ext.installed ? 'Инсталирано ✓' : 'Инсталирай'}
@@ -633,7 +660,14 @@ export default function VsCodeIde({
                     </div>
                   );
                 })}
-                <div className="vsc-tabs-actions">
+                  <div className="vsc-tabs-actions">
+                  <button
+                    type="button"
+                    onClick={() => downloadFile(activeFile, currentText)}
+                    title="Свали текущия файл"
+                  >
+                    <i className="fa-solid fa-download" />
+                  </button>
                   {isExtEnabled('prettier') && (
                     <button type="button" onClick={formatCurrentFile} title="Форматирай документа (Prettier)">
                       <i className="fa-solid fa-wand-magic-sparkles" />
@@ -684,9 +718,9 @@ export default function VsCodeIde({
               </div>
             </div>
 
-            {/* Split Live Preview */}
+            {/* Split / Detachable Live Preview */}
             {previewOpen && (
-              <div className="vsc-preview-pane">
+              <div className={`vsc-preview-pane ${detachedPreview ? 'detached' : ''}`}>
                 <div className="vsc-preview-bar">
                   <span>LIVE PREVIEW</span>
                   <div className="vsc-preview-devices">
@@ -704,6 +738,14 @@ export default function VsCodeIde({
                         <i className={`fa-solid ${icon}`} />
                       </button>
                     ))}
+                    <button
+                      type="button"
+                      className={detachedPreview ? 'active' : ''}
+                      title={detachedPreview ? 'Закачи панела' : 'Разкачи панела (плаващ)'}
+                      onClick={() => setDetachedPreview(!detachedPreview)}
+                    >
+                      <i className={`fa-solid fa-${detachedPreview ? 'compress' : 'up-right-and-down-left-from-center'}`} />
+                    </button>
                   </div>
                 </div>
                 <div className="vsc-preview-stage">

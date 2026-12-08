@@ -103,10 +103,11 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
   onChangeRef.current = onChange;
   const zoomRef = useRef(100);
 
-  const [leftTab, setLeftTab] = useState('insert'); // insert | layers | themes
+  const [leftTab, setLeftTab] = useState('insert'); // insert | layouts | layers | themes
   const [rightTab, setRightTab] = useState('design'); // design | page
-  const [leftCollapsed, setLeftCollapsed] = useState(false);
-  const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [leftOpen, setLeftOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(true);
+  const [navTool, setNavTool] = useState('select'); // 'select' | 'hand'
   const [device, setDevice] = useState('Desktop');
   const [zoom, setZoom] = useState(100);
   const [showOutlines, setShowOutlines] = useState(true);
@@ -379,6 +380,23 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
         <div className="studio-tool-group">
           <button
             type="button"
+            className={`studio-icon-btn ${navTool === 'select' ? 'active' : ''}`}
+            title="Избор (Select)"
+            onClick={() => setNavTool('select')}
+          >
+            <i className="fa-solid fa-arrow-pointer" />
+          </button>
+          <button
+            type="button"
+            className={`studio-icon-btn ${navTool === 'hand' ? 'active' : ''}`}
+            title="Придвижване (Hand / Pan)"
+            onClick={() => setNavTool('hand')}
+          >
+            <i className="fa-regular fa-hand" />
+          </button>
+          <span className="studio-divider" />
+          <button
+            type="button"
             className="studio-icon-btn"
             title="Върни (Undo)"
             onClick={() => editorRef.current?.UndoManager.undo()}
@@ -407,7 +425,7 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
             className="studio-icon-btn"
             title="Вмъкни бърз блок"
             onClick={() => {
-              setLeftCollapsed(false);
+              setLeftOpen(true);
               setLeftTab('insert');
             }}
           >
@@ -447,7 +465,7 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
             type="button"
             className="studio-icon-btn"
             title="Ляв панел"
-            onClick={() => setLeftCollapsed(!leftCollapsed)}
+            onClick={() => setLeftOpen(!leftOpen)}
           >
             <i className="fa-solid fa-table-columns" />
           </button>
@@ -455,104 +473,120 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
             type="button"
             className="studio-icon-btn"
             title="Десен инспектор"
-            onClick={() => setRightCollapsed(!rightCollapsed)}
+            onClick={() => setRightOpen(!rightOpen)}
           >
             <i className="fa-solid fa-sliders" />
           </button>
         </div>
       </div>
 
-      {/* Main 3-Pane Studio Workspace */}
-      <div className="studio-workspace">
-        {/* Left Sidebar: Google Sites Insert + WordPress Blocks + Figma Layers */}
-        <aside className={`studio-left ${leftCollapsed ? 'collapsed' : ''}`}>
-          {!leftCollapsed && (
-            <>
-              <nav className="studio-tabs">
-                {[
-                  ['insert', 'fa-cubes', 'Вмъкни'],
-                  ['layers', 'fa-layer-group', 'Слоеве'],
-                  ['themes', 'fa-palette', 'Теми'],
-                ].map(([id, icon, label]) => (
-                  <button
-                    key={id}
-                    type="button"
-                    className={leftTab === id ? 'active' : ''}
-                    onClick={() => setLeftTab(id)}
-                  >
-                    <i className={`fa-solid ${icon}`} />
-                    <span>{label}</span>
-                  </button>
-                ))}
-              </nav>
+      {/* Main 3-Pane Studio Workspace (Canva + Figma Navigation) */}
+      <div className={`studio-workspace ${navTool === 'hand' ? 'hand-mode' : ''}`}>
+        {/* Canva-style Left Icon Rail */}
+        <nav className="studio-canva-rail" aria-label="Студио навигация">
+          {[
+            ['insert', 'fa-cubes', 'Елементи'],
+            ['layouts', 'fa-table-cells-large', 'Дизайни'],
+            ['layers', 'fa-layer-group', 'Слоеве'],
+            ['themes', 'fa-palette', 'Теми'],
+          ].map(([id, icon, label]) => (
+            <button
+              key={id}
+              type="button"
+              className={`canva-rail-btn ${leftOpen && leftTab === id ? 'active' : ''}`}
+              onClick={() => {
+                if (leftOpen && leftTab === id) setLeftOpen(false);
+                else {
+                  setLeftTab(id);
+                  setLeftOpen(true);
+                }
+              }}
+            >
+              <i className={`fa-solid ${icon}`} />
+              <span>{label}</span>
+            </button>
+          ))}
+        </nav>
 
-              <div className="studio-panel-scroll">
-                <div className={leftTab === 'insert' ? '' : 'studio-hidden'}>
-                  <div className="studio-section-title">Бързи блокове (Gutenberg)</div>
-                  <div className="studio-quick-grid">
-                    {QUICK_BLOCKS.map((b) => (
-                      <button
-                        key={b.id}
-                        type="button"
-                        className="studio-quick-card"
-                        onClick={() => insertHtml(b.html)}
-                      >
-                        <i className={`fa-solid ${b.icon}`} />
-                        <span>{b.label}</span>
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="studio-section-title">Оформления (Google Sites)</div>
-                  <div className="studio-layouts-list">
-                    {GOOGLE_SITES_LAYOUTS.map((layout) => (
-                      <button
-                        key={layout.id}
-                        type="button"
-                        className="studio-layout-card"
-                        onClick={() => insertHtml(layout.html)}
-                      >
-                        <div className={`layout-wireframe wf-${layout.preview}`} aria-hidden="true">
-                          <span /><span /><span />
-                        </div>
-                        <div className="layout-meta">
-                          <strong>{layout.label}</strong>
-                          <small>{layout.desc}</small>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="studio-section-title">Всички елементи (Drag & Drop)</div>
-                  <div className="studio-gjs-blocks" />
+        {/* Left Drawer + Arrow Toggle */}
+        <aside className={`studio-left ${leftOpen ? '' : 'collapsed'}`}>
+          {leftOpen && (
+            <div className="studio-panel-scroll">
+              <div className={leftTab === 'insert' ? '' : 'studio-hidden'}>
+                <div className="studio-section-title">Бързи блокове (Gutenberg)</div>
+                <div className="studio-quick-grid">
+                  {QUICK_BLOCKS.map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      className="studio-quick-card"
+                      onClick={() => insertHtml(b.html)}
+                    >
+                      <i className={`fa-solid ${b.icon}`} />
+                      <span>{b.label}</span>
+                    </button>
+                  ))}
                 </div>
 
-                <div className={leftTab === 'layers' ? 'studio-gjs-layers' : 'studio-hidden'} />
+                <div className="studio-section-title">Всички елементи (Drag & Drop)</div>
+                <div className="studio-gjs-blocks" />
+              </div>
 
-                <div className={leftTab === 'themes' ? 'studio-themes-list' : 'studio-hidden'}>
-                  <div className="studio-section-title">Визуални теми (Google Sites)</div>
-                  {SITE_THEME_PRESETS.map((preset) => (
+              <div className={leftTab === 'layouts' ? '' : 'studio-hidden'}>
+                <div className="studio-section-title">Оформления (Google Sites / Canva)</div>
+                <div className="studio-layouts-list">
+                  {GOOGLE_SITES_LAYOUTS.map((layout) => (
                     <button
-                      key={preset.id}
+                      key={layout.id}
                       type="button"
-                      className={`studio-theme-card ${activeTheme === preset.id ? 'active' : ''}`}
-                      onClick={() => applyThemePreset(preset)}
+                      className="studio-layout-card"
+                      onClick={() => insertHtml(layout.html)}
                     >
-                      <div className="theme-swatches">
-                        {preset.swatch.map((c, idx) => (
-                          <span key={idx} style={{ background: c }} />
-                        ))}
+                      <div className={`layout-wireframe wf-${layout.preview}`} aria-hidden="true">
+                        <span /><span /><span />
                       </div>
-                      <div className="theme-info">
-                        <strong>{preset.name}</strong>
-                        <small>{preset.font.split(',')[0]}</small>
+                      <div className="layout-meta">
+                        <strong>{layout.label}</strong>
+                        <small>{layout.desc}</small>
                       </div>
                     </button>
                   ))}
                 </div>
               </div>
-            </>
+
+              <div className={leftTab === 'layers' ? 'studio-gjs-layers' : 'studio-hidden'} />
+
+              <div className={leftTab === 'themes' ? 'studio-themes-list' : 'studio-hidden'}>
+                <div className="studio-section-title">Визуални теми</div>
+                {SITE_THEME_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`studio-theme-card ${activeTheme === preset.id ? 'active' : ''}`}
+                    onClick={() => applyThemePreset(preset)}
+                  >
+                    <div className="theme-swatches">
+                      {preset.swatch.map((c, idx) => (
+                        <span key={idx} style={{ background: c }} />
+                      ))}
+                    </div>
+                    <div className="theme-info">
+                      <strong>{preset.name}</strong>
+                      <small>{preset.font.split(',')[0]}</small>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
+          <button
+            type="button"
+            className="studio-edge-arrow left"
+            title={leftOpen ? 'Скрий левия панел' : 'Покажи левия панел'}
+            onClick={() => setLeftOpen(!leftOpen)}
+          >
+            <i className={`fa-solid fa-chevron-${leftOpen ? 'left' : 'right'}`} />
+          </button>
         </aside>
 
         {/* Center Figma Artboard Canvas */}
@@ -571,9 +605,17 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
           </div>
         </div>
 
-        {/* Right Sidebar: Figma Design Inspector + WordPress Page Settings */}
-        <aside className={`studio-right ${rightCollapsed ? 'collapsed' : ''}`}>
-          {!rightCollapsed && (
+        {/* Right Sidebar: Figma Design Inspector + WordPress Page Settings + Arrow Toggle */}
+        <aside className={`studio-right ${rightOpen ? '' : 'collapsed'}`}>
+          <button
+            type="button"
+            className="studio-edge-arrow right"
+            title={rightOpen ? 'Скрий десния панел' : 'Покажи десния панел'}
+            onClick={() => setRightOpen(!rightOpen)}
+          >
+            <i className={`fa-solid fa-chevron-${rightOpen ? 'right' : 'left'}`} />
+          </button>
+          {rightOpen && (
             <>
               <nav className="studio-tabs two-up">
                 <button
