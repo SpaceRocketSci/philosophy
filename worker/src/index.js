@@ -10,6 +10,18 @@ const safeOptions = {
   allowedAttributes: { ...sanitizeHtml.defaults.allowedAttributes, a:['href','name','target','rel'], img:['src','alt','width','height','data-animation'], td:['colspan','rowspan','style'], th:['colspan','rowspan','style'], span:['style'], mark:['data-color','style'], p:['style','data-animation'], h1:['style','data-animation'], h2:['style','data-animation'], h3:['style','data-animation'], blockquote:['style','data-animation'] },
   allowedStyles: { '*': { 'text-align': [/^(left|right|center|justify)$/], color: [/^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\))$/i], 'background-color': [/^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\))$/i] } }
 };
+const cssProperties = new Set(['display','position','top','right','bottom','left','z-index','float','clear','overflow','width','max-width','min-width','height','max-height','min-height','margin','margin-top','margin-right','margin-bottom','margin-left','padding','padding-top','padding-right','padding-bottom','padding-left','color','background','background-color','font-family','font-size','font-weight','font-style','line-height','letter-spacing','text-align','text-decoration','text-transform','border','border-color','border-width','border-style','border-radius','box-shadow','gap','grid-template-columns','align-items','justify-content','object-fit','opacity']);
+function safeCss(source) {
+  const declarations = body => body.split(';').map(part => { const i=part.indexOf(':'); if(i<1)return ''; const key=part.slice(0,i).trim().toLowerCase(), value=part.slice(i+1).trim(); if(!cssProperties.has(key)||!value||/[<>\\]|url\s*\(|expression|javascript:|@import/i.test(value))return ''; if(!/^[a-zA-Z0-9\s#%(),.'"/-]+$/.test(value))return ''; return `${key}:${value}` }).filter(Boolean).join(';');
+  const rules = input => { let out='',i=0; while(i<input.length){const open=input.indexOf('{',i);if(open<0)break;const head=input.slice(i,open).trim();let depth=1,end=open+1;while(end<input.length&&depth){if(input[end]==='{')depth++;else if(input[end]==='}')depth--;end++}if(depth)break;const body=input.slice(open+1,end-1);if(/^@media\s*\((?:max|min)-width\s*:\s*\d+(?:\.\d+)?(?:px|em|rem)\)$/i.test(head)){const nested=rules(body);if(nested)out+=`${head}{${nested}}`}else if(/^[.#a-zA-Z0-9_ ,>:+~*\[\]="'-]+$/.test(head)){const safe=declarations(body);if(safe)out+=`${head}{${safe}}`}i=end}return out};
+  return rules(String(source).replace(/<\/style/gi,'').replace(/@import[^;]*;?/gi,''));
+}
+function sanitizePageContent(content) {
+  const styles=[];
+  const html=String(content||'').replace(/<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi,(_all,css)=>{const safe=safeCss(css);if(safe)styles.push(safe);return ''});
+  const safeHtml=sanitizeHtml(html,safeOptions);
+  return styles.length?`<style>${styles.join('\n')}</style>${safeHtml}`:safeHtml;
+}
 const first = (env, sql, ...args) => env.DB.prepare(sql).bind(...args).first();
 const rows = async (env, sql, ...args) => (await env.DB.prepare(sql).bind(...args).all()).results;
 const run = (env, sql, ...args) => env.DB.prepare(sql).bind(...args).run();
@@ -57,7 +69,7 @@ async function publish(env) {
   const theme = await first(env, 'SELECT styles FROM themes WHERE active=1');
   const settings = await rows(env, 'SELECT key,value FROM settings');
   const values = Object.fromEntries(settings.map(item => [item.key,item.value]));
-  const snapshot = { pages:pages.map(page=>({...page,content:sanitizeHtml(page.content,safeOptions)})), templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:theme?.styles||'', site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''} };
+  const snapshot = { pages:pages.map(page=>({...page,content:sanitizePageContent(page.content)})), templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:safeCss(theme?.styles||''), site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''} };
   const serialized = JSON.stringify(snapshot, null, 2);
   if (new TextEncoder().encode(serialized).length > 900000) throw new Error('Съдържанието за публикуване надхвърля лимита на GitHub файла.');
   const path = 'web/public/content.json', branch = env.GITHUB_BRANCH || 'main';
