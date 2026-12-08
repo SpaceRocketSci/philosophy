@@ -16,6 +16,23 @@ function combineHtmlAndCss(htmlPart, cssPart) {
   return `<style data-cms-style>\n${cleanCss}\n</style>\n${cleanHtml}`;
 }
 
+function detectLang(filename) {
+  const ext = filename.split('.').pop()?.toLowerCase();
+  if (ext === 'css') return 'css';
+  if (ext === 'json') return 'json';
+  if (ext === 'js' || ext === 'jsx') return 'javascript';
+  if (ext === 'md') return 'markdown';
+  return 'html';
+}
+
+const DEFAULT_EXTENSIONS = [
+  { id: 'prettier', name: 'Prettier - Code formatter', publisher: 'esbenp', desc: 'Автоматично форматиране на HTML, CSS и JSON.', installed: true },
+  { id: 'wordcount', name: 'Word Count & Stats', publisher: 'philosophy', desc: 'Показва броя думи и символи в Status Bar-а.', installed: true },
+  { id: 'snippets', name: 'Philosophy Snippets', publisher: 'philosophy', desc: 'Готови философски блокове, цитати и секции.', installed: true },
+  { id: 'brackets', name: 'Bracket Pair Colorizer', publisher: 'vscode', desc: 'Цветно оцветяване на скоби и нива.', installed: true },
+  { id: 'minimap', name: 'Code Minimap Pro', publisher: 'vscode', desc: 'Навигационна карта на кода отдясно.', installed: true },
+];
+
 const SNIPPETS = [
   {
     name: 'Философски цитат',
@@ -36,11 +53,12 @@ const SNIPPETS = [
 
 export default function VsCodeIde({
   mode = 'page', // 'page' | 'theme' | 'template'
-  value,
-  onChange,
+  value = '',
+  onChange = () => {},
   meta,
   onMetaChange,
   height = 'calc(100vh - 130px)',
+  isStandalone = false,
 }) {
   const isSingleCss = mode === 'theme';
   const isSingleHtml = mode === 'template';
@@ -48,43 +66,59 @@ export default function VsCodeIde({
 
   const parsed = useMemo(() => splitHtmlAndCss(value), [value]);
 
-  const initialFiles = useMemo(() => {
-    if (isSingleCss) {
-      return [{ id: 'theme.css', name: 'theme.css', lang: 'css', folder: 'styles' }];
-    }
-    if (isSingleHtml) {
-      return [{ id: 'template.html', name: 'template.html', lang: 'html', folder: 'templates' }];
-    }
+  const [extraFiles, setExtraFiles] = useState([
+    { id: 'README.md', name: 'README.md', folder: 'root', lang: 'markdown', content: '# Philosophy CMS\n\nРаботно пространство в VS Code Web.\n' },
+    { id: 'package.json', name: 'package.json', folder: 'root', lang: 'json', content: '{\n  "name": "philosophy-cms",\n  "version": "1.0.0"\n}\n' },
+  ]);
+  const [folders, setFolders] = useState(['src', 'styles', 'components']);
+  const [collapsedFolders, setCollapsedFolders] = useState({});
+
+  const coreFiles = useMemo(() => {
+    if (isSingleCss) return [{ id: 'theme.css', name: 'theme.css', lang: 'css', folder: 'styles' }];
+    if (isSingleHtml) return [{ id: 'template.html', name: 'template.html', lang: 'html', folder: 'src' }];
     return [
       { id: 'page.html', name: 'page.html', lang: 'html', folder: 'src' },
-      { id: 'styles.css', name: 'styles.css', lang: 'css', folder: 'src' },
+      { id: 'styles.css', name: 'styles.css', lang: 'css', folder: 'styles' },
       { id: 'meta.json', name: 'meta.json', lang: 'json', folder: 'src' },
     ];
   }, [isSingleCss, isSingleHtml]);
 
-  const [openTabs, setOpenTabs] = useState(() => initialFiles.map((f) => f.id));
-  const [activeFile, setActiveFile] = useState(() => initialFiles[0].id);
-  const [activity, setActivity] = useState('explorer'); // explorer | search | snippets
+  const allFiles = useMemo(() => [...coreFiles, ...extraFiles], [coreFiles, extraFiles]);
+
+  const [openTabs, setOpenTabs] = useState(() => coreFiles.map((f) => f.id));
+  const [activeFile, setActiveFile] = useState(() => coreFiles[0].id);
+  const [activity, setActivity] = useState('explorer'); // explorer | search | extensions | snippets
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [previewOpen, setPreviewOpen] = useState(!isSingleCss);
   const [previewDevice, setPreviewDevice] = useState('desktop');
   const [panelOpen, setPanelOpen] = useState(false);
-  const [panelTab, setPanelTab] = useState('problems');
+  const [panelTab, setPanelTab] = useState('terminal'); // problems | output | terminal
   const [searchQuery, setSearchQuery] = useState('');
   const [cursor, setCursor] = useState({ ln: 1, col: 1 });
   const [wordWrap, setWordWrap] = useState('on');
   const [zoomPct, setZoomPct] = useState(100);
-  const [ctxMenu, setCtxMenu] = useState(null); // { x, y, target }
+  const [ctxMenu, setCtxMenu] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
+  const [extensions, setExtensions] = useState(DEFAULT_EXTENSIONS);
+  const [termLines, setTermLines] = useState(['Philosophy CMS Terminal (v1.0) — напиши "help" за команди.']);
+  const [termInput, setTermInput] = useState('');
+
+  const isExtEnabled = (id) => extensions.find((e) => e.id === id)?.installed ?? true;
 
   const fileContents = useMemo(() => {
-    if (isSingleCss) return { 'theme.css': value || '' };
-    if (isSingleHtml) return { 'template.html': value || '' };
-    return {
-      'page.html': parsed.htmlPart,
-      'styles.css': parsed.cssPart,
-      'meta.json': JSON.stringify(
+    const map = {};
+    extraFiles.forEach((f) => {
+      map[f.id] = f.content;
+    });
+    if (isSingleCss) {
+      map['theme.css'] = value || '';
+    } else if (isSingleHtml) {
+      map['template.html'] = value || '';
+    } else {
+      map['page.html'] = parsed.htmlPart;
+      map['styles.css'] = parsed.cssPart;
+      map['meta.json'] = JSON.stringify(
         {
           title: meta?.title || '',
           slug: meta?.slug || '',
@@ -94,12 +128,18 @@ export default function VsCodeIde({
         },
         null,
         2
-      ),
-    };
-  }, [isSingleCss, isSingleHtml, value, parsed, meta]);
+      );
+    }
+    return map;
+  }, [isSingleCss, isSingleHtml, value, parsed, meta, extraFiles]);
 
   function handleCodeChange(nextVal) {
     const val = nextVal ?? '';
+    const extra = extraFiles.find((f) => f.id === activeFile);
+    if (extra) {
+      setExtraFiles((prev) => prev.map((f) => (f.id === activeFile ? { ...f, content: val } : f)));
+      return;
+    }
     if (isSingleCss || isSingleHtml) {
       onChange(val);
       return;
@@ -118,9 +158,7 @@ export default function VsCodeIde({
           ...(nextMeta.summary !== undefined ? { summary: String(nextMeta.summary) } : {}),
           ...(nextMeta.status !== undefined ? { status: nextMeta.status === 'published' } : {}),
         });
-      } catch {
-        // Ignore invalid intermediate JSON while typing
-      }
+      } catch {}
     }
   }
 
@@ -137,14 +175,60 @@ export default function VsCodeIde({
     if (activeFile === id) setActiveFile(next[next.length - 1]);
   }
 
-  function formatCurrentFile() {
-    const ed = monacoEditorRef.current;
-    if (ed) {
-      ed.getAction('editor.action.formatDocument')?.run();
+  function createNewFile(targetFolder = 'src') {
+    const name = prompt('Име на новия файл (напр. hero.html, custom.css, notes.md):');
+    if (!name || !name.trim()) return;
+    const clean = name.trim();
+    if (allFiles.some((f) => f.id === clean)) {
+      openFile(clean);
+      return;
+    }
+    const newFile = { id: clean, name: clean, folder: targetFolder, lang: detectLang(clean), content: '' };
+    setExtraFiles((prev) => [...prev, newFile]);
+    openFile(clean);
+  }
+
+  function createNewFolder() {
+    const name = prompt('Име на новата папка:');
+    if (!name || !name.trim()) return;
+    const clean = name.trim();
+    if (!folders.includes(clean)) setFolders((prev) => [...prev, clean]);
+  }
+
+  function deleteExtraFile(id) {
+    setExtraFiles((prev) => prev.filter((f) => f.id !== id));
+    const nextTabs = openTabs.filter((t) => t !== id);
+    if (nextTabs.length) {
+      setOpenTabs(nextTabs);
+      if (activeFile === id) setActiveFile(nextTabs[0]);
     }
   }
 
-  const activeMeta = initialFiles.find((f) => f.id === activeFile) || initialFiles[0];
+  function formatCurrentFile() {
+    if (!isExtEnabled('prettier')) return;
+    monacoEditorRef.current?.getAction('editor.action.formatDocument')?.run();
+  }
+
+  function runTerminalCmd(e) {
+    e.preventDefault();
+    const cmd = termInput.trim();
+    if (!cmd) return;
+    setTermInput('');
+    if (cmd === 'clear') {
+      setTermLines([]);
+      return;
+    }
+    let out = `Командата "${cmd}" не е разпозната. Напиши "help".`;
+    if (cmd === 'help') out = 'Команди: help, ls, date, clear, status';
+    else if (cmd === 'ls') out = allFiles.map((f) => `${f.folder}/${f.name}`).join('  ');
+    else if (cmd === 'date') out = new Date().toLocaleString('bg-BG');
+    else if (cmd === 'status') out = `Активен файл: ${activeFile} | Разширения: ${extensions.filter((x) => x.installed).length}/${extensions.length}`;
+    setTermLines((prev) => [...prev, `$ ${cmd}`, out]);
+  }
+
+  const activeMeta = allFiles.find((f) => f.id === activeFile) || allFiles[0];
+  const currentText = fileContents[activeFile] || '';
+  const wordCount = useMemo(() => (currentText.trim() ? currentText.trim().split(/\s+/).length : 0), [currentText]);
 
   const previewDoc = useMemo(() => {
     if (isSingleCss) {
@@ -163,11 +247,7 @@ export default function VsCodeIde({
     const issues = [];
     const htmlStr = fileContents['page.html'] || fileContents['template.html'] || '';
     if (htmlStr.includes('<script')) {
-      issues.push({
-        type: 'warning',
-        file: activeFile,
-        msg: 'Открит е <script> таг — ще бъде премахнат при публикуване от защитния филтър.',
-      });
+      issues.push({ type: 'warning', file: activeFile, msg: 'Открит е <script> таг — ще бъде премахнат при публикуване от защитния филтър.' });
     }
     if (mode === 'page' && !meta?.title?.trim()) {
       issues.push({ type: 'warning', file: 'meta.json', msg: 'Липсва заглавие на страницата.' });
@@ -190,22 +270,25 @@ export default function VsCodeIde({
   const fileIcon = (lang) => {
     if (lang === 'html') return <span className="vsc-ficon html">&lt;&gt;</span>;
     if (lang === 'css') return <span className="vsc-ficon css">#</span>;
+    if (lang === 'markdown') return <span className="vsc-ficon md">M↓</span>;
+    if (lang === 'javascript') return <span className="vsc-ficon js">JS</span>;
     return <span className="vsc-ficon json">{'{}'}</span>;
   };
 
   return (
-    <div
-      className="vsc-workbench"
-      style={{ height }}
-      onClick={() => ctxMenu && setCtxMenu(null)}
-    >
-      {/* VS Code Title Bar */}
+    <div className="vsc-workbench" style={{ height }} onClick={() => ctxMenu && setCtxMenu(null)}>
+      {/* Authentic VS Code Top Menu & Command Bar */}
       <div className="vsc-titlebar">
-        <div className="vsc-window-dots" aria-hidden="true">
-          <span className="dot red" />
-          <span className="dot yellow" />
-          <span className="dot green" />
+        <div className="vsc-menubar">
+          <span className="vsc-logo-badge" title="Visual Studio Code Web">
+            <i className="fa-solid fa-code" />
+          </span>
+          <button type="button" onClick={() => createNewFile('src')}>File</button>
+          <button type="button" onClick={formatCurrentFile}>Edit</button>
+          <button type="button" onClick={() => setSidebarOpen(!sidebarOpen)}>View</button>
+          <button type="button" onClick={() => setPanelOpen(!panelOpen)}>Terminal</button>
         </div>
+
         <button
           type="button"
           className="vsc-command-bar"
@@ -213,9 +296,24 @@ export default function VsCodeIde({
           title="Отвори командна палитра"
         >
           <i className="fa-solid fa-magnifying-glass" />
-          <span>philosophy-cms — {activeFile} (VS Code Web)</span>
+          <span>philosophy-cms — {activeFile}</span>
         </button>
+
         <div className="vsc-title-actions">
+          {!isStandalone && (
+            <button
+              type="button"
+              className="vsc-newtab-btn"
+              title="Отвори VS Code в нов таб на браузъра"
+              onClick={() => {
+                const url = `${window.location.origin}${window.location.pathname}?ide=1`;
+                window.open(url, '_blank', 'noopener');
+              }}
+            >
+              <i className="fa-solid fa-arrow-up-right-from-square" />
+              <span>Нов таб</span>
+            </button>
+          )}
           <button
             type="button"
             className={`vsc-title-btn ${sidebarOpen ? 'active' : ''}`}
@@ -227,7 +325,7 @@ export default function VsCodeIde({
           <button
             type="button"
             className={`vsc-title-btn ${panelOpen ? 'active' : ''}`}
-            title="Покажи/скрий долен панел"
+            title="Покажи/скрий терминал"
             onClick={() => setPanelOpen(!panelOpen)}
           >
             <i className="fa-solid fa-terminal" />
@@ -243,18 +341,18 @@ export default function VsCodeIde({
         </div>
       </div>
 
-      {/* Command Palette Overlay */}
+      {/* Command Palette */}
       {paletteOpen && (
         <div className="vsc-palette-backdrop" onMouseDown={() => setPaletteOpen(false)}>
           <div className="vsc-palette" onMouseDown={(e) => e.stopPropagation()}>
             <input
               autoFocus
-              placeholder="Търси файл или команда (напр. page.html, format, preview)..."
+              placeholder="Търси файл или команда..."
               value={paletteQuery}
               onChange={(e) => setPaletteQuery(e.target.value)}
             />
             <div className="vsc-palette-list">
-              {initialFiles
+              {allFiles
                 .filter((f) => f.name.toLowerCase().includes(paletteQuery.toLowerCase()))
                 .map((f) => (
                   <button
@@ -273,32 +371,22 @@ export default function VsCodeIde({
               <button
                 type="button"
                 onClick={() => {
+                  setPaletteOpen(false);
+                  createNewFile('src');
+                }}
+              >
+                <i className="fa-solid fa-file-circle-plus" />
+                <span>File: New File</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
                   formatCurrentFile();
                   setPaletteOpen(false);
                 }}
               >
                 <i className="fa-solid fa-wand-magic-sparkles" />
                 <span>Format Document</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setWordWrap(wordWrap === 'on' ? 'off' : 'on');
-                  setPaletteOpen(false);
-                }}
-              >
-                <i className="fa-solid fa-align-left" />
-                <span>Toggle Word Wrap</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPreviewOpen(!previewOpen);
-                  setPaletteOpen(false);
-                }}
-              >
-                <i className="fa-solid fa-eye" />
-                <span>Toggle Live Preview</span>
               </button>
             </div>
           </div>
@@ -312,7 +400,8 @@ export default function VsCodeIde({
           {[
             ['explorer', 'fa-copy', 'Файлове (Explorer)'],
             ['search', 'fa-magnifying-glass', 'Търсене'],
-            ['snippets', 'fa-cubes', 'Снипети'],
+            ['extensions', 'fa-puzzle-piece', 'Разширения (Extensions)'],
+            ...(isExtEnabled('snippets') ? [['snippets', 'fa-cubes', 'Снипети']] : []),
           ].map(([id, icon, title]) => (
             <button
               key={id}
@@ -337,14 +426,63 @@ export default function VsCodeIde({
           <aside className="vsc-sidebar">
             {activity === 'explorer' && (
               <>
-                <div className="vsc-sidebar-header">EXPLORER</div>
-                <div className="vsc-tree-root">
+                <div className="vsc-sidebar-header">
+                  <span>EXPLORER</span>
+                  <div className="vsc-explorer-actions">
+                    <button type="button" title="Нов файл" onClick={() => createNewFile('src')}>
+                      <i className="fa-solid fa-file-circle-plus" />
+                    </button>
+                    <button type="button" title="Нова папка" onClick={createNewFolder}>
+                      <i className="fa-solid fa-folder-plus" />
+                    </button>
+                  </div>
+                </div>
+                <div className="vsc-tree-scroll">
                   <div className="vsc-tree-folder">
                     <i className="fa-solid fa-chevron-down" />
                     <span>PHILOSOPHY-CMS</span>
                   </div>
-                  <div className="vsc-tree-items">
-                    {initialFiles.map((f) => (
+
+                  {folders.map((folder) => {
+                    const folderFiles = allFiles.filter((f) => f.folder === folder);
+                    const isCollapsed = !!collapsedFolders[folder];
+                    return (
+                      <div key={folder} className="vsc-folder-group">
+                        <button
+                          type="button"
+                          className="vsc-tree-subfolder"
+                          onClick={() =>
+                            setCollapsedFolders((prev) => ({ ...prev, [folder]: !prev[folder] }))
+                          }
+                        >
+                          <i className={`fa-solid fa-chevron-${isCollapsed ? 'right' : 'down'}`} />
+                          <i className="fa-regular fa-folder" />
+                          <span>{folder}</span>
+                        </button>
+                        {!isCollapsed &&
+                          folderFiles.map((f) => (
+                            <button
+                              key={f.id}
+                              type="button"
+                              className={`vsc-tree-file nested ${activeFile === f.id ? 'active' : ''}`}
+                              onClick={() => openFile(f.id)}
+                              onContextMenu={(e) => {
+                                e.preventDefault();
+                                openFile(f.id);
+                                setCtxMenu({ x: e.clientX, y: e.clientY, file: f });
+                              }}
+                            >
+                              {fileIcon(f.lang)}
+                              <span>{f.name}</span>
+                            </button>
+                          ))}
+                      </div>
+                    );
+                  })}
+
+                  {allFiles
+                    .filter((f) => f.folder === 'root')
+                    .map((f) => (
                       <button
                         key={f.id}
                         type="button"
@@ -360,14 +498,15 @@ export default function VsCodeIde({
                         <span>{f.name}</span>
                       </button>
                     ))}
-                  </div>
                 </div>
               </>
             )}
 
             {activity === 'search' && (
               <>
-                <div className="vsc-sidebar-header">SEARCH</div>
+                <div className="vsc-sidebar-header">
+                  <span>SEARCH</span>
+                </div>
                 <div className="vsc-search-box">
                   <input
                     placeholder="Търси в кода..."
@@ -396,9 +535,41 @@ export default function VsCodeIde({
               </>
             )}
 
+            {activity === 'extensions' && (
+              <>
+                <div className="vsc-sidebar-header">
+                  <span>EXTENSIONS</span>
+                </div>
+                <div className="vsc-ext-list">
+                  {extensions.map((ext) => (
+                    <div key={ext.id} className="vsc-ext-card">
+                      <div className="vsc-ext-head">
+                        <strong>{ext.name}</strong>
+                        <small>{ext.publisher}</small>
+                      </div>
+                      <p>{ext.desc}</p>
+                      <button
+                        type="button"
+                        className={`vsc-ext-btn ${ext.installed ? 'installed' : ''}`}
+                        onClick={() =>
+                          setExtensions((prev) =>
+                            prev.map((x) => (x.id === ext.id ? { ...x, installed: !x.installed } : x))
+                          )
+                        }
+                      >
+                        {ext.installed ? 'Инсталирано ✓' : 'Инсталирай'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+
             {activity === 'snippets' && (
               <>
-                <div className="vsc-sidebar-header">SNIPPETS</div>
+                <div className="vsc-sidebar-header">
+                  <span>SNIPPETS</span>
+                </div>
                 <div className="vsc-snippets-list">
                   {SNIPPETS.map((s) => (
                     <button
@@ -411,7 +582,7 @@ export default function VsCodeIde({
                             ? isSingleCss
                               ? 'theme.css'
                               : 'styles.css'
-                            : initialFiles[0].id;
+                            : coreFiles[0].id;
                         openFile(targetFile);
                         const prev = fileContents[targetFile] || '';
                         if (targetFile === 'page.html')
@@ -438,7 +609,7 @@ export default function VsCodeIde({
               {/* Tabs */}
               <div className="vsc-tabs">
                 {openTabs.map((tabId) => {
-                  const f = initialFiles.find((x) => x.id === tabId) || initialFiles[0];
+                  const f = allFiles.find((x) => x.id === tabId) || allFiles[0];
                   return (
                     <div
                       key={tabId}
@@ -463,9 +634,11 @@ export default function VsCodeIde({
                   );
                 })}
                 <div className="vsc-tabs-actions">
-                  <button type="button" onClick={formatCurrentFile} title="Форматирай документа (Format)">
-                    <i className="fa-solid fa-wand-magic-sparkles" />
-                  </button>
+                  {isExtEnabled('prettier') && (
+                    <button type="button" onClick={formatCurrentFile} title="Форматирай документа (Prettier)">
+                      <i className="fa-solid fa-wand-magic-sparkles" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -484,7 +657,7 @@ export default function VsCodeIde({
                   height="100%"
                   path={activeFile}
                   language={activeMeta.lang}
-                  value={fileContents[activeFile] || ''}
+                  value={currentText}
                   theme="vs-dark"
                   onChange={handleCodeChange}
                   onMount={(editor) => {
@@ -496,12 +669,12 @@ export default function VsCodeIde({
                   options={{
                     fontSize: Math.round(13.5 * (zoomPct / 100)),
                     fontFamily: "'JetBrains Mono', Consolas, 'Courier New', monospace",
-                    minimap: { enabled: true },
+                    minimap: { enabled: isExtEnabled('minimap') },
                     contextmenu: true,
                     wordWrap,
                     automaticLayout: true,
                     tabSize: 2,
-                    bracketPairColorization: { enabled: true },
+                    bracketPairColorization: { enabled: isExtEnabled('brackets') },
                     smoothScrolling: true,
                     cursorBlinking: 'smooth',
                     padding: { top: 10 },
@@ -545,7 +718,7 @@ export default function VsCodeIde({
             )}
           </div>
 
-          {/* Bottom Panel */}
+          {/* Bottom Panel: Problems, Output, Interactive Terminal */}
           {panelOpen && (
             <div className="vsc-bottom-panel">
               <div className="vsc-panel-tabs">
@@ -565,15 +738,18 @@ export default function VsCodeIde({
                 </button>
                 <button
                   type="button"
-                  className="vsc-panel-close"
-                  onClick={() => setPanelOpen(false)}
+                  className={panelTab === 'terminal' ? 'active' : ''}
+                  onClick={() => setPanelTab('terminal')}
                 >
+                  TERMINAL
+                </button>
+                <button type="button" className="vsc-panel-close" onClick={() => setPanelOpen(false)}>
                   ×
                 </button>
               </div>
               <div className="vsc-panel-body">
-                {panelTab === 'problems' ? (
-                  diagnostics.length ? (
+                {panelTab === 'problems' &&
+                  (diagnostics.length ? (
                     diagnostics.map((d, i) => (
                       <div key={i} className="vsc-problem-row">
                         <i className="fa-solid fa-triangle-exclamation" />
@@ -583,10 +759,27 @@ export default function VsCodeIde({
                     ))
                   ) : (
                     <div className="vsc-muted-note">Няма открити проблеми в работното пространство.</div>
-                  )
-                ) : (
+                  ))}
+                {panelTab === 'output' && (
                   <div className="vsc-output-log">
-                    [philosophy-cms] Monaco VS Code Engine активен · HTML ({(fileContents['page.html'] || '').length} B) · CSS ({(fileContents['styles.css'] || '').length} B)
+                    [philosophy-cms] Monaco VS Code Engine активен · Файлове: {allFiles.length}
+                  </div>
+                )}
+                {panelTab === 'terminal' && (
+                  <div className="vsc-terminal">
+                    {termLines.map((l, i) => (
+                      <div key={i} className="vsc-term-line">
+                        {l}
+                      </div>
+                    ))}
+                    <form onSubmit={runTerminalCmd} className="vsc-term-form">
+                      <span>$</span>
+                      <input
+                        value={termInput}
+                        onChange={(e) => setTermInput(e.target.value)}
+                        placeholder="Напиши команда (help, ls, status, clear)..."
+                      />
+                    </form>
                   </div>
                 )}
               </div>
@@ -602,6 +795,16 @@ export default function VsCodeIde({
           style={{ top: ctxMenu.y, left: ctxMenu.x }}
           onClick={(e) => e.stopPropagation()}
         >
+          <button
+            type="button"
+            onClick={() => {
+              setCtxMenu(null);
+              createNewFile(ctxMenu.file.folder);
+            }}
+          >
+            <i className="fa-solid fa-file-circle-plus" />
+            <span>New File</span>
+          </button>
           <button
             type="button"
             onClick={() => {
@@ -622,16 +825,18 @@ export default function VsCodeIde({
             <i className="fa-regular fa-copy" />
             <span>Copy File Content</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setPreviewOpen(!previewOpen);
-              setCtxMenu(null);
-            }}
-          >
-            <i className="fa-solid fa-eye" />
-            <span>Toggle Live Preview</span>
-          </button>
+          {extraFiles.some((x) => x.id === ctxMenu.file.id) && (
+            <button
+              type="button"
+              onClick={() => {
+                deleteExtraFile(ctxMenu.file.id);
+                setCtxMenu(null);
+              }}
+            >
+              <i className="fa-solid fa-trash" />
+              <span>Delete File</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -644,15 +849,22 @@ export default function VsCodeIde({
           <button type="button" className="vsc-status-item" onClick={() => setPanelOpen(!panelOpen)}>
             <i className="fa-solid fa-triangle-exclamation" /> {diagnostics.length}
           </button>
+          {isExtEnabled('wordcount') && <span>{wordCount} думи</span>}
         </div>
         <div className="vsc-status-right">
           <span>
             Ln {cursor.ln}, Col {cursor.col}
           </span>
           <div className="vsc-zoom-bar" title="Мащаб на редактора">
-            <button type="button" onClick={() => setZoomPct((z) => Math.max(70, z - 10))}>−</button>
-            <button type="button" onClick={() => setZoomPct(100)}>{zoomPct}%</button>
-            <button type="button" onClick={() => setZoomPct((z) => Math.min(180, z + 10))}>+</button>
+            <button type="button" onClick={() => setZoomPct((z) => Math.max(70, z - 10))}>
+              −
+            </button>
+            <button type="button" onClick={() => setZoomPct(100)}>
+              {zoomPct}%
+            </button>
+            <button type="button" onClick={() => setZoomPct((z) => Math.min(180, z + 10))}>
+              +
+            </button>
           </div>
           <span>UTF-8</span>
           <span>{activeMeta.lang.toUpperCase()}</span>
@@ -660,12 +872,8 @@ export default function VsCodeIde({
             type="button"
             className="vsc-status-item"
             onClick={() => setWordWrap(wordWrap === 'on' ? 'off' : 'on')}
-            title="Превключи Word Wrap"
           >
             Wrap: {wordWrap === 'on' ? 'On' : 'Off'}
-          </button>
-          <button type="button" className="vsc-status-item" onClick={formatCurrentFile}>
-            Format
           </button>
           <button type="button" className="vsc-status-item" onClick={() => setPreviewOpen(!previewOpen)}>
             {previewOpen ? '● Live' : '○ Preview'}

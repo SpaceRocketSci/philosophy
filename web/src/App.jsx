@@ -460,6 +460,30 @@ function MediaPanel({ flash }) {
 }
 
 export default function App() {
+  const isStandaloneIde =
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('ide') === '1';
+
+  const [standaloneCode, setStandaloneCode] = useState(
+    () => localStorage.getItem('philosophy-standalone-ide') || '<h1>Нов документ</h1>\n<p>Редактирай свободно във VS Code Web.</p>'
+  );
+
+  if (isStandaloneIde) {
+    return (
+      <VsCodeIde
+        mode="page"
+        value={standaloneCode}
+        onChange={(next) => {
+          setStandaloneCode(next);
+          try {
+            localStorage.setItem('philosophy-standalone-ide', next);
+          } catch {}
+        }}
+        height="100vh"
+        isStandalone
+      />
+    );
+  }
+
   const [user, setUser] = useState(null);
   const [view, setView] = useState('home');
   const [toast, setToast] = useState('');

@@ -101,6 +101,7 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
   const editorRef = useRef(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const zoomRef = useRef(100);
 
   const [leftTab, setLeftTab] = useState('insert'); // insert | layers | themes
   const [rightTab, setRightTab] = useState('design'); // design | page
@@ -229,19 +230,63 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
     };
     ed.on('update', sync);
 
-    const attachFrameContextMenu = () => {
+    const attachFrameEvents = () => {
       const frameEl = ed.Canvas.getFrameEl();
       const frameDoc = frameEl?.contentDocument;
       if (!frameDoc) return;
+
       frameDoc.addEventListener('contextmenu', (e) => {
         e.preventDefault();
         const rect = frameEl.getBoundingClientRect();
         setCtxMenu({ x: rect.left + e.clientX, y: rect.top + e.clientY });
       });
       frameDoc.addEventListener('click', () => setCtxMenu(null));
+
+      // Touchpad pinch-to-zoom (Ctrl + wheel)
+      frameDoc.addEventListener(
+        'wheel',
+        (e) => {
+          if (!e.ctrlKey) return;
+          e.preventDefault();
+          const step = e.deltaY < 0 ? 6 : -6;
+          handleZoom(zoomRef.current + step);
+        },
+        { passive: false }
+      );
+
+      // Touchscreen 2-finger pinch-to-zoom
+      let pinchStartDist = 0;
+      let pinchStartZoom = zoomRef.current;
+      frameDoc.addEventListener(
+        'touchstart',
+        (e) => {
+          if (e.touches.length === 2) {
+            pinchStartDist = Math.hypot(
+              e.touches[0].clientX - e.touches[1].clientX,
+              e.touches[0].clientY - e.touches[1].clientY
+            );
+            pinchStartZoom = zoomRef.current;
+          }
+        },
+        { passive: true }
+      );
+      frameDoc.addEventListener(
+        'touchmove',
+        (e) => {
+          if (e.touches.length === 2 && pinchStartDist > 0) {
+            e.preventDefault();
+            const dist = Math.hypot(
+              e.touches[0].clientX - e.touches[1].clientX,
+              e.touches[0].clientY - e.touches[1].clientY
+            );
+            handleZoom(Math.round(pinchStartZoom * (dist / pinchStartDist)));
+          }
+        },
+        { passive: false }
+      );
     };
-    ed.on('canvas:frame:load', attachFrameContextMenu);
-    attachFrameContextMenu();
+    ed.on('canvas:frame:load', attachFrameEvents);
+    attachFrameEvents();
 
     return () => {
       editorRef.current = null;
@@ -289,6 +334,7 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
 
   function handleZoom(nextZoom) {
     const clamped = Math.max(50, Math.min(200, nextZoom));
+    zoomRef.current = clamped;
     setZoom(clamped);
     editorRef.current?.Canvas.setZoom(clamped);
   }
