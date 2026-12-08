@@ -297,7 +297,21 @@ export default function VsCodeIde({
   };
 
   return (
-    <div className="vsc-workbench" style={{ height }} onClick={() => ctxMenu && setCtxMenu(null)}>
+    <div
+      className="vsc-workbench"
+      style={{ height }}
+      onClick={() => ctxMenu && setCtxMenu(null)}
+      onKeyDown={(e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b') {
+          e.preventDefault();
+          setSidebarOpen((s) => !s);
+        } else if ((e.ctrlKey || e.metaKey) && e.key === '`') {
+          e.preventDefault();
+          setPanelOpen((p) => !p);
+          setPanelTab('terminal');
+        }
+      }}
+    >
       {/* Authentic VS Code Top Menu & Command Bar */}
       <div className="vsc-titlebar">
         <div className="vsc-menubar">
@@ -321,6 +335,15 @@ export default function VsCodeIde({
         </button>
 
         <div className="vsc-title-actions">
+          <button
+            type="button"
+            className="vsc-newtab-btn"
+            title="Отвори проекта директно в истинския vscode.dev"
+            onClick={() => window.open('https://vscode.dev/github/SpaceRocketSci/philosophy', '_blank', 'noopener')}
+          >
+            <i className="fa-solid fa-code" />
+            <span>vscode.dev</span>
+          </button>
           {!isStandalone && (
             <button
               type="button"
