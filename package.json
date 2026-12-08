@@ -9,10 +9,19 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build"
   },
-  "engines": { "node": ">=20" },
+  "engines": {
+    "node": ">=20"
+  },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^6.7.2",
     "grapesjs": "^0.22.13",
+    "grapesjs-blocks-basic": "latest",
+    "grapesjs-blocks-flexbox": "latest",
+    "grapesjs-navbar": "latest",
+    "grapesjs-plugin-export": "latest",
+    "grapesjs-plugin-forms": "latest",
+    "grapesjs-preset-webpage": "^1.0.3",
+    "grapesjs-style-gradient": "latest",
     "better-sqlite3": "^11.8.1",
     "bcryptjs": "^2.4.3",
     "dotenv": "^16.4.7",
