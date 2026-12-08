@@ -1,0 +1,17 @@
+name = "philosophy-cms-api"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+FIREBASE_PROJECT_ID = "philosophy-9ecf3"
+GITHUB_REPOSITORY = "SpaceRocketSci/philosophy"
+GITHUB_BRANCH = "main"
+CMS_ORIGIN = "https://spacerocketsci.github.io"
+GITHUB_PAGES_URL = "https://spacerocketsci.github.io/philosophy"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "philosophy-cms"
+database_id = "d56fe74c-46ff-49ed-9b25-86a573d38e0c"
+migrations_dir = "migrations"

@@ -1,0 +1,147 @@
+import { createRemoteJWKSet, jwtVerify } from 'jose';
+import sanitizeHtml from 'sanitize-html';
+
+const jwks = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
+const text = (value, limit = 10000) => String(value ?? '').trim().slice(0, limit);
+const slugify = value => text(value, 120).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'page';
+const editorConfig = { bold:true,italic:true,underline:true,strike:true,headings:true,lists:true,taskLists:true,links:true,images:true,tables:true,code:true,alignment:true,blockquote:true,highlight:true,textColor:true,scriptText:true,animations:true };
+const safeOptions = {
+  allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img','table','thead','tbody','tr','th','td','span','mark','sub','sup','u','s']),
+  allowedAttributes: { ...sanitizeHtml.defaults.allowedAttributes, a:['href','name','target','rel'], img:['src','alt','width','height','data-animation'], td:['colspan','rowspan','style'], th:['colspan','rowspan','style'], span:['style'], mark:['data-color','style'], p:['style','data-animation'], h1:['style','data-animation'], h2:['style','data-animation'], h3:['style','data-animation'], blockquote:['style','data-animation'] },
+  allowedStyles: { '*': { 'text-align': [/^(left|right|center|justify)$/], color: [/^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\))$/i], 'background-color': [/^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\))$/i] } }
+};
+const first = (env, sql, ...args) => env.DB.prepare(sql).bind(...args).first();
+const rows = async (env, sql, ...args) => (await env.DB.prepare(sql).bind(...args).all()).results;
+const run = (env, sql, ...args) => env.DB.prepare(sql).bind(...args).run();
+const reply = (body, status = 200, headers = {}) => Response.json(body, { status, headers });
+const b64 = bytes => { let binary=''; for(let i=0;i<bytes.length;i+=0x8000) binary += String.fromCharCode(...bytes.subarray(i,i+0x8000)); return btoa(binary); };
+
+function cors(response, origin, allowed) {
+  const headers = new Headers(response.headers);
+  if (origin && origin === allowed) { headers.set('Access-Control-Allow-Origin', origin); headers.set('Vary', 'Origin'); }
+  headers.set('Access-Control-Allow-Headers', 'Authorization,Content-Type');
+  headers.set('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+  headers.set('Access-Control-Max-Age', '86400');
+  return new Response(response.body, { status: response.status, headers });
+}
+
+async function identity(request, env) {
+  const token = request.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1];
+  if (!token) return null;
+  try {
+    const { payload } = await jwtVerify(token, jwks, { issuer:`https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`, audience:env.FIREBASE_PROJECT_ID, algorithms:['RS256'] });
+    if (typeof payload.email !== 'string' || typeof payload.sub !== 'string') return null;
+    const email = payload.email.toLowerCase();
+    let user = await first(env, 'SELECT * FROM users WHERE lower(email)=?', email);
+    if (!user && email === String(env.OWNER_EMAIL || '').toLowerCase()) {
+      await run(env, "INSERT OR IGNORE INTO users(firebase_uid,name,email,role) VALUES(?,?,?,'owner')", payload.sub, text(payload.name,100) || 'Owner', email);
+      user = await first(env, 'SELECT * FROM users WHERE lower(email)=?', email);
+    }
+    if (!user || !user.active || (user.firebase_uid && user.firebase_uid !== payload.sub)) return null;
+    if (!user.firebase_uid) await run(env, 'UPDATE users SET firebase_uid=? WHERE id=? AND firebase_uid IS NULL', payload.sub, user.id);
+    return user;
+  } catch { return null; }
+}
+
+async function github(request, env, path, init = {}) {
+  const [owner, repo] = String(env.GITHUB_REPOSITORY || '').split('/');
+  if (!env.GITHUB_TOKEN || !owner || !repo) throw new Error('Cloudflare Worker secrets GITHUB_TOKEN and GITHUB_REPOSITORY are required.');
+  const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
+  const response = await fetch(url, { ...init, headers: { Authorization:`Bearer ${env.GITHUB_TOKEN}`, Accept:'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28', ...(init.body ? {'Content-Type':'application/json'} : {}), ...init.headers } });
+  return response;
+}
+
+async function publish(env) {
+  const pages = await rows(env, "SELECT title,slug,summary,content,template FROM pages WHERE status='published' ORDER BY id");
+  const templates = await rows(env, 'SELECT name,markup FROM templates ORDER BY id');
+  const theme = await first(env, 'SELECT styles FROM themes WHERE active=1');
+  const settings = await rows(env, 'SELECT key,value FROM settings');
+  const values = Object.fromEntries(settings.map(item => [item.key,item.value]));
+  const snapshot = { pages:pages.map(page=>({...page,content:sanitizeHtml(page.content,safeOptions)})), templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:theme?.styles||'', site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''} };
+  const serialized = JSON.stringify(snapshot, null, 2);
+  if (new TextEncoder().encode(serialized).length > 900000) throw new Error('Съдържанието за публикуване надхвърля лимита на GitHub файла.');
+  const path = 'web/public/content.json', branch = env.GITHUB_BRANCH || 'main';
+  const existing = await github(null, env, path, { headers:{'X-GitHub-Api-Version':'2022-11-28'} });
+  let sha;
+  if (existing.ok) { const file=await existing.json(); sha=file.sha; if(file.encoding==='base64'){const binary=atob(file.content.replace(/\s/g,'')),decoded=new TextDecoder().decode(Uint8Array.from(binary,char=>char.charCodeAt(0)));if(decoded===serialized)return false;} }
+  else if (existing.status !== 404) throw new Error(`GitHub отказа да прочете content.json (${existing.status}).`);
+  const [owner] = String(env.GITHUB_REPOSITORY).split('/');
+  const body = { message:'Publish CMS content', branch, content:b64(new TextEncoder().encode(serialized)), committer:{name:env.OWNER_NAME||'Pages CMS',email:env.OWNER_EMAIL||`${owner}@users.noreply.github.com`} };
+  if (sha) body.sha=sha;
+  const saved=await github(null,env,path,{method:'PUT',body:JSON.stringify(body)});
+  if(!saved.ok){const detail=await saved.json().catch(()=>({}));throw new Error(`GitHub Pages публикуването се провали (${saved.status}): ${detail.message||'провери Contents: write правото'}.`)}
+  return true;
+}
+
+const safeUser = user => ({ id:user.id, name:user.name, email:user.email, role:user.role, active:user.active, created_at:user.created_at });
+const owns = (user, page) => user.role === 'owner' || page.author_id === user.id;
+
+async function handle(request, env) {
+  const url = new URL(request.url), path = url.pathname.replace(/^\/api\/?/, '/');
+  if (request.method === 'OPTIONS') return new Response(null,{status:204});
+  if (path === '/healthz' && request.method === 'GET') return reply({ok:true});
+  if (path === '/public' || path.startsWith('/public/')) {
+    const slug=decodeURIComponent(path.split('/')[2]||'');
+    const page=await first(env,"SELECT title,slug,summary,content,template FROM pages WHERE slug=? AND status='published'",text(slug,120));
+    return page?reply(page):reply({error:'Страницата не е намерена.'},404);
+  }
+  const user=await identity(request,env);
+  if(path==='/session'&&request.method==='GET') return reply({user:user?safeUser(user):null,configured:!!await first(env,"SELECT id FROM users WHERE role='owner'")});
+  if(!user)return reply({error:'Влез с Firebase акаунт с активна CMS роля.'},401);
+  const requireRole=(...roles)=>roles.includes(user.role);
+
+  if(path==='/overview'&&request.method==='GET'){
+    const scope=user.role==='owner'?'':'WHERE author_id=?', args=scope?[user.id]:[];
+    const counts=await first(env,`SELECT COUNT(*) pages,SUM(status='published') published,SUM(status='draft') drafts FROM pages ${scope}`,...args);
+    const recent=await rows(env,`SELECT p.id,p.title,p.slug,p.status,p.updated_at,u.name author FROM pages p LEFT JOIN users u ON p.author_id=u.id ${scope? 'WHERE p.author_id=?':''} ORDER BY p.updated_at DESC LIMIT 5`,...args);
+    return reply({...counts,users:(await first(env,'SELECT COUNT(*) n FROM users WHERE active=1'))?.n||0,recent});
+  }
+  if(path==='/pages'&&request.method==='GET'){
+    const scope=user.role==='owner'?'':'WHERE p.author_id=?', args=scope?[user.id]:[];
+    return reply(await rows(env,`SELECT p.*,u.name author,(SELECT r.status FROM review_requests r WHERE r.page_id=p.id ORDER BY r.id DESC LIMIT 1) review_status,(SELECT r.note FROM review_requests r WHERE r.page_id=p.id ORDER BY r.id DESC LIMIT 1) review_note FROM pages p LEFT JOIN users u ON p.author_id=u.id ${scope} ORDER BY p.updated_at DESC`,...args));
+  }
+  const draftMatch=path.match(/^\/drafts\/([a-zA-Z0-9_-]{1,120})$/);
+  if(draftMatch){const key=draftMatch[1];if(request.method==='GET'){const draft=await first(env,'SELECT payload,updated_at FROM page_drafts WHERE user_id=? AND draft_key=?',user.id,key);return draft?reply({draft:JSON.parse(draft.payload),updated_at:draft.updated_at}):reply({error:'Черновата не е намерена.'},404)}if(request.method==='PUT'){const body=await request.json(),pageId=body.pageId?Number(body.pageId):null,payload={title:text(body.title,200),slug:text(body.slug,120),summary:text(body.summary,500),content:text(body.content,100000),template:text(body.template,100)||'Default',status:body.status==='published'?'published':'draft'};if(!payload.title)return reply({error:'Черновата трябва да има заглавие.'},400);if(pageId){const page=await first(env,'SELECT author_id FROM pages WHERE id=?',pageId);if(!page||!owns(user,page))return reply({error:'Нямаш достъп до тази страница.'},403)}await run(env,'INSERT INTO page_drafts(user_id,draft_key,page_id,payload) VALUES(?,?,?,?) ON CONFLICT(user_id,draft_key) DO UPDATE SET page_id=excluded.page_id,payload=excluded.payload,updated_at=CURRENT_TIMESTAMP',user.id,key,pageId,JSON.stringify(payload));return reply({ok:true})}if(request.method==='DELETE'){await run(env,'DELETE FROM page_drafts WHERE user_id=? AND draft_key=?',user.id,key);return reply({ok:true})}}
+  if(path==='/pages'&&request.method==='POST'){
+    if(!requireRole('owner','admin','editor'))return reply({error:'Нямаш права.'},403);
+    const body=await request.json(),title=text(body.title,200);if(!title)return reply({error:'Заглавието е задължително.'},400);
+    let slug=slugify(body.slug||title),base=slug,n=2;while(await first(env,'SELECT id FROM pages WHERE slug=?',slug))slug=`${base}-${n++}`;
+    const status=body.status==='published'&&user.role!=='editor'?'published':'draft';
+    const result=await run(env,'INSERT INTO pages(title,slug,summary,content,status,template,author_id) VALUES(?,?,?,?,?,?,?)',title,slug,text(body.summary,500),text(body.content,100000),status,text(body.template,100)||'Default',user.id);
+    const page=await first(env,'SELECT * FROM pages WHERE id=?',result.meta.last_row_id);if(status==='published')await publish(env);return reply(page);
+  }
+  const pageMatch=path.match(/^\/pages\/(\d+)$/);
+  if(pageMatch){const id=Number(pageMatch[1]),page=await first(env,'SELECT * FROM pages WHERE id=?',id);if(!page)return reply({error:'Страницата не е намерена.'},404);if(request.method==='PUT'){if(!owns(user,page))return reply({error:'Можеш да редактираш само собствените си страници.'},403);const body=await request.json(),title=text(body.title,200)||page.title,slug=slugify(body.slug||title),duplicate=await first(env,'SELECT id FROM pages WHERE slug=? AND id<>?',slug,id);if(duplicate)return reply({error:'Този адрес вече е зает.'},409);const status=user.role==='editor'?'draft':(body.status==='published'?'published':'draft');await run(env,'UPDATE pages SET title=?,slug=?,summary=?,content=?,status=?,template=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',title,slug,text(body.summary,500),text(body.content,100000),status,text(body.template,100)||'Default',id);if(status==='published'||page.status==='published')await publish(env);return reply(await first(env,'SELECT * FROM pages WHERE id=?',id))}if(request.method==='DELETE'){if(!requireRole('owner','admin')||!owns(user,page))return reply({error:'Нямаш права.'},403);await run(env,'DELETE FROM pages WHERE id=?',id);if(page.status==='published')await publish(env);return reply({ok:true})}}
+  const reviewPage=path.match(/^\/pages\/(\d+)\/review$/);
+  if(reviewPage&&request.method==='POST'){if(user.role!=='editor')return reply({error:'Нямаш права.'},403);const id=Number(reviewPage[1]),page=await first(env,'SELECT id FROM pages WHERE id=? AND author_id=?',id,user.id);if(!page)return reply({error:'Страницата не е намерена или не е твоя.'},404);const prior=await first(env,"SELECT id FROM review_requests WHERE page_id=? AND status='pending'",id);if(prior){await run(env,'UPDATE review_requests SET requester_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',user.id,prior.id);return reply(await first(env,'SELECT * FROM review_requests WHERE id=?',prior.id))}const result=await run(env,'INSERT INTO review_requests(page_id,requester_id) VALUES(?,?)',id,user.id);return reply(await first(env,'SELECT * FROM review_requests WHERE id=?',result.meta.last_row_id))}
+  if(path==='/reviews'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,"SELECT r.*,p.title page_title,p.slug,p.summary,p.content,u.name requester FROM review_requests r JOIN pages p ON p.id=r.page_id JOIN users u ON u.id=r.requester_id ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END,r.updated_at DESC"))}
+  const reviewMatch=path.match(/^\/reviews\/(\d+)$/);if(reviewMatch&&request.method==='PATCH'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(reviewMatch[1]),body=await request.json(),status=text(body.status,30),review=await first(env,'SELECT * FROM review_requests WHERE id=?',id);if(!review)return reply({error:'Заявката не е намерена.'},404);if(!['approved','changes_requested'].includes(status))return reply({error:'Невалидно решение.'},400);if(status==='approved'){await run(env,'UPDATE pages SET status=\'published\',updated_at=CURRENT_TIMESTAMP WHERE id=?',review.page_id);await publish(env)}await run(env,'UPDATE review_requests SET status=?,reviewer_id=?,note=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',status,user.id,text(body.note,1000),id);return reply({ok:true,published:status==='approved'})}
+  const comments=path.match(/^\/pages\/(\d+)\/comments$/);if(comments){const id=Number(comments[1]),page=await first(env,'SELECT author_id FROM pages WHERE id=?',id);if(!page)return reply({error:'Страницата не е намерена.'},404);if(!owns(user,page))return reply({error:'Нямаш достъп.'},403);if(request.method==='GET')return reply(await rows(env,'SELECT c.*,u.name author,u.role FROM page_comments c JOIN users u ON u.id=c.user_id WHERE c.page_id=? ORDER BY c.created_at',id));if(request.method==='POST'){const body=text((await request.json()).body,3000);if(!body)return reply({error:'Коментарът е празен.'},400);const result=await run(env,'INSERT INTO page_comments(page_id,user_id,body) VALUES(?,?,?)',id,user.id,body);return reply(await first(env,'SELECT c.*,u.name author,u.role FROM page_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?',result.meta.last_row_id))}}
+  if(path==='/chat'){if(request.method==='GET')return reply(await rows(env,'SELECT c.*,u.name author,u.role FROM chat_messages c JOIN users u ON u.id=c.user_id ORDER BY c.id DESC LIMIT 100').then(items=>items.reverse()));if(request.method==='POST'){const body=text((await request.json()).body,3000);if(!body)return reply({error:'Съобщението е празно.'},400);const result=await run(env,'INSERT INTO chat_messages(user_id,body) VALUES(?,?)',user.id,body);return reply(await first(env,'SELECT c.*,u.name author,u.role FROM chat_messages c JOIN users u ON u.id=c.user_id WHERE c.id=?',result.meta.last_row_id))}}
+  if(path==='/users'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT id,name,email,role,active,created_at FROM users ORDER BY created_at DESC'))}
+  if(path==='/users'&&request.method==='POST'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const body=await request.json(),name=text(body.name,100),email=text(body.email,254).toLowerCase(),role=text(body.role,20);if(!name||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!['admin','editor'].includes(role)||(user.role==='admin'&&role!=='editor'))return reply({error:'Провери името, имейла и ролята.'},400);try{const result=await run(env,'INSERT INTO users(name,email,role) VALUES(?,?,?)',name,email,role);return reply(safeUser(await first(env,'SELECT * FROM users WHERE id=?',result.meta.last_row_id)))}catch{return reply({error:'Вече има профил с този имейл.'},409)}}
+  const userMatch=path.match(/^\/users\/(\d+)$/);if(userMatch&&request.method==='PATCH'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(userMatch[1]),target=await first(env,'SELECT * FROM users WHERE id=?',id);if(!target)return reply({error:'Профилът не е намерен.'},404);if(target.role==='owner'||(user.role==='admin'&&target.role==='admin')||id===user.id)return reply({error:'Тази промяна не е разрешена.'},403);await run(env,'UPDATE users SET active=? WHERE id=?', (await request.json()).active?1:0,id);return reply({ok:true})}
+  if(path==='/settings'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(Object.fromEntries((await rows(env,'SELECT key,value FROM settings')).map(item=>[item.key,item.value])))}
+  if(path==='/editor-config'&&request.method==='GET'){const row=await first(env,'SELECT value FROM settings WHERE key=?','editorConfig');let value={};try{value=JSON.parse(row?.value||'{}')}catch{}return reply({...editorConfig,...value})}
+  if(path==='/settings'&&request.method==='PUT'){if(user.role!=='owner')return reply({error:'Само собственикът може да променя настройките.'},403);const body=await request.json();for(const key of ['siteName','siteDescription','siteUrl'])if(key in body)await run(env,'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,text(body[key],300));if(body.editorConfig)await run(env,'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','editorConfig',JSON.stringify(Object.fromEntries(Object.keys(editorConfig).map(key=>[key,!!body.editorConfig[key]]))));await publish(env);return reply({ok:true,published:true})}
+  if(path==='/themes'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT * FROM themes ORDER BY id'))}
+  if(path==='/themes'&&request.method==='POST'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const body=await request.json(),name=text(body.name,100);if(!name)return reply({error:'Въведи име на тема.'},400);const result=await run(env,'INSERT INTO themes(name,description,styles) VALUES(?,?,?)',name,text(body.description,500),text(body.styles,50000));return reply(await first(env,'SELECT * FROM themes WHERE id=?',result.meta.last_row_id))}
+  const themeMatch=path.match(/^\/themes\/(\d+)(?:\/(activate))?$/);if(themeMatch){const id=Number(themeMatch[1]);if(themeMatch[2]&&request.method==='PATCH'){if(user.role!=='owner')return reply({error:'Само собственикът може да активира тема.'},403);await run(env,'UPDATE themes SET active=0');await run(env,'UPDATE themes SET active=1 WHERE id=?',id);await publish(env);return reply({ok:true,published:true})}if(!themeMatch[2]&&request.method==='PUT'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const body=await request.json(),theme=await first(env,'SELECT active FROM themes WHERE id=?',id);if(!theme)return reply({error:'Темата не е намерена.'},404);await run(env,'UPDATE themes SET name=?,description=?,styles=? WHERE id=?',text(body.name,100)||'Тема',text(body.description,500),text(body.styles,50000),id);if(theme.active)await publish(env);return reply(await first(env,'SELECT * FROM themes WHERE id=?',id))}if(!themeMatch[2]&&request.method==='DELETE'){if(user.role!=='owner')return reply({error:'Нямаш права.'},403);await run(env,'DELETE FROM themes WHERE id=?',id);return reply({ok:true})}}
+  if(path==='/templates'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT * FROM templates ORDER BY id'))}
+  if(path==='/templates'&&request.method==='POST'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const body=await request.json(),name=text(body.name,100);if(!name)return reply({error:'Въведи име на шаблон.'},400);const result=await run(env,'INSERT INTO templates(name,description,markup) VALUES(?,?,?)',name,text(body.description,500),text(body.markup,50000));await publish(env);return reply({...await first(env,'SELECT * FROM templates WHERE id=?',result.meta.last_row_id),published:true})}
+  const templateMatch=path.match(/^\/templates\/(\d+)$/);if(templateMatch&&request.method==='PUT'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(templateMatch[1]),body=await request.json();if(!await first(env,'SELECT id FROM templates WHERE id=?',id))return reply({error:'Шаблонът не е намерен.'},404);await run(env,'UPDATE templates SET name=?,description=?,markup=? WHERE id=?',text(body.name,100)||'Шаблон',text(body.description,500),text(body.markup,50000),id);await publish(env);return reply(await first(env,'SELECT * FROM templates WHERE id=?',id))}
+  if(templateMatch&&request.method==='DELETE'){if(user.role!=='owner')return reply({error:'Само собственикът може да изтрива шаблони.'},403);await run(env,'DELETE FROM templates WHERE id=?',Number(templateMatch[1]));await publish(env);return reply({ok:true})}
+  if(path==='/media'&&request.method==='GET'){if(!requireRole('owner','admin','editor'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT name,url,size,created_at updated_at FROM media ORDER BY created_at DESC'))}
+  if(path==='/media'&&request.method==='POST'){if(!requireRole('owner','admin','editor'))return reply({error:'Нямаш права.'},403);const form=await request.formData(),file=form.get('file');if(!(file instanceof File)||file.size>10*1024*1024||!(/^(image\/(png|jpeg|gif|webp|svg\+xml)|application\/pdf)$/i.test(file.type)))return reply({error:'Избери изображение или PDF до 10 MB.'},400);const original=text(file.name,120),extension=original.includes('.')?original.split('.').pop().toLowerCase():'bin';const safeName=`${crypto.randomUUID()}.${extension}`,repoPath=`web/public/uploads/${safeName}`,saved=await github(request,env,repoPath,{method:'PUT',body:JSON.stringify({message:`Upload CMS media: ${safeName}`,branch:env.GITHUB_BRANCH||'main',content:b64(new Uint8Array(await file.arrayBuffer()))})});if(!saved.ok)return reply({error:`GitHub upload failed (${saved.status}).`},502);const url=`${env.GITHUB_PAGES_URL.replace(/\/$/,'')}/uploads/${safeName}`;await run(env,'INSERT INTO media(name,path,url,size) VALUES(?,?,?,?)',original,repoPath,url,file.size);return reply({name:original,url,size:file.size})}
+  if(path.startsWith('/media/')&&request.method==='DELETE'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(path.slice('/media/'.length)),item=await first(env,'SELECT * FROM media WHERE id=?',id);if(!item)return reply({error:'Файлът не е намерен.'},404);const current=await github(request,env,item.path);if(current.ok){const file=await current.json();await github(request,env,item.path,{method:'DELETE',body:JSON.stringify({message:`Delete CMS media: ${item.name}`,branch:env.GITHUB_BRANCH||'main',sha:file.sha})})}await run(env,'DELETE FROM media WHERE id=?',id);return reply({ok:true})}
+  return reply({error:'Няма такъв API маршрут.'},404);
+}
+
+export default {
+  async fetch(request, env) {
+    const origin=request.headers.get('origin');
+    if(origin&&origin!==env.CMS_ORIGIN)return reply({error:'Origin is not allowed.'},403);
+    if(request.method==='OPTIONS')return cors(new Response(null,{status:204}),origin,env.CMS_ORIGIN);
+    try{return cors(await handle(request,env),origin,env.CMS_ORIGIN)}catch(error){return cors(reply({error:error?.message||'Вътрешна грешка.'},500),origin,env.CMS_ORIGIN)}
+  }
+};
