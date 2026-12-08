@@ -14,6 +14,12 @@
   },
   "dependencies": {
     "@fortawesome/fontawesome-free": "^6.7.2",
+    "@monaco-editor/react": "^4.7.0",
+    "bcryptjs": "^2.4.3",
+    "better-sqlite3": "^11.8.1",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "firebase": "^12.0.0",
     "grapesjs": "^0.22.13",
     "grapesjs-blocks-basic": "latest",
     "grapesjs-blocks-flexbox": "latest",
@@ -22,15 +28,10 @@
     "grapesjs-plugin-forms": "latest",
     "grapesjs-preset-webpage": "^1.0.3",
     "grapesjs-style-gradient": "latest",
-    "better-sqlite3": "^11.8.1",
-    "bcryptjs": "^2.4.3",
-    "dotenv": "^16.4.7",
-    "express": "^4.21.2",
     "helmet": "^8.0.0",
+    "jose": "^6.0.0",
     "multer": "^1.4.5-lts.1",
-    "sanitize-html": "^2.17.0",
-    "firebase": "^12.0.0",
-    "jose": "^6.0.0"
+    "sanitize-html": "^2.17.0"
   },
   "devDependencies": {
     "@codemirror/lang-css": "^6.3.1",

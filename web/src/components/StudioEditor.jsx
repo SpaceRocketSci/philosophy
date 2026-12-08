@@ -110,6 +110,7 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
   const [zoom, setZoom] = useState(100);
   const [showOutlines, setShowOutlines] = useState(true);
   const [activeTheme, setActiveTheme] = useState('classical');
+  const [ctxMenu, setCtxMenu] = useState(null); // { x, y }
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -228,6 +229,20 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
     };
     ed.on('update', sync);
 
+    const attachFrameContextMenu = () => {
+      const frameEl = ed.Canvas.getFrameEl();
+      const frameDoc = frameEl?.contentDocument;
+      if (!frameDoc) return;
+      frameDoc.addEventListener('contextmenu', (e) => {
+        e.preventDefault();
+        const rect = frameEl.getBoundingClientRect();
+        setCtxMenu({ x: rect.left + e.clientX, y: rect.top + e.clientY });
+      });
+      frameDoc.addEventListener('click', () => setCtxMenu(null));
+    };
+    ed.on('canvas:frame:load', attachFrameContextMenu);
+    attachFrameContextMenu();
+
     return () => {
       editorRef.current = null;
       ed.destroy();
@@ -273,12 +288,46 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
   }
 
   function handleZoom(nextZoom) {
-    setZoom(nextZoom);
-    editorRef.current?.Canvas.setZoom(nextZoom);
+    const clamped = Math.max(50, Math.min(200, nextZoom));
+    setZoom(clamped);
+    editorRef.current?.Canvas.setZoom(clamped);
+  }
+
+  function duplicateSelected() {
+    const ed = editorRef.current;
+    const sel = ed?.getSelected();
+    if (!sel || sel.is('wrapper')) return;
+    const parent = sel.parent();
+    const idx = parent?.components().indexOf(sel) ?? -1;
+    if (parent && idx >= 0) {
+      const clone = sel.clone();
+      parent.components().add(clone, { at: idx + 1 });
+      ed.select(clone);
+    }
+  }
+
+  function moveSelected(delta) {
+    const ed = editorRef.current;
+    const sel = ed?.getSelected();
+    if (!sel || sel.is('wrapper')) return;
+    const parent = sel.parent();
+    const idx = parent?.components().indexOf(sel) ?? -1;
+    const targetIdx = idx + delta;
+    if (parent && idx >= 0 && targetIdx >= 0 && targetIdx < parent.components().length) {
+      sel.move(parent, { at: targetIdx });
+      ed.select(sel);
+    }
+  }
+
+  function deleteSelected() {
+    const ed = editorRef.current;
+    const sel = ed?.getSelected();
+    if (!sel || sel.is('wrapper')) return;
+    sel.remove();
   }
 
   return (
-    <div className="studio-shell">
+    <div className="studio-shell" onClick={() => ctxMenu && setCtxMenu(null)}>
       {/* Top Figma-style Studio Toolbar */}
       <div className="studio-toolbar">
         <div className="studio-tool-group">
@@ -343,16 +392,11 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
         </div>
 
         <div className="studio-tool-group">
-          <select
-            className="studio-zoom-select"
-            value={zoom}
-            onChange={(e) => handleZoom(Number(e.target.value))}
-            title="Мащаб на платното"
-          >
-            <option value={75}>75%</option>
-            <option value={100}>100%</option>
-            <option value={125}>125%</option>
-          </select>
+          <div className="studio-zoom-bar" title="Мащаб на платното">
+            <button type="button" onClick={() => handleZoom(zoom - 10)}>−</button>
+            <button type="button" onClick={() => handleZoom(100)}>{zoom}%</button>
+            <button type="button" onClick={() => handleZoom(zoom + 10)}>+</button>
+          </div>
           <button
             type="button"
             className="studio-icon-btn"
@@ -466,8 +510,19 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
         </aside>
 
         {/* Center Figma Artboard Canvas */}
-        <div className="studio-canvas-wrap">
+        <div
+          className="studio-canvas-wrap"
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setCtxMenu({ x: e.clientX, y: e.clientY });
+          }}
+        >
           <div ref={hostRef} className="studio-gjs-host" />
+          <div className="studio-floating-zoom" title="Мащаб на платното">
+            <button type="button" onClick={() => handleZoom(zoom - 10)}>−</button>
+            <button type="button" onClick={() => handleZoom(100)}>{zoom}%</button>
+            <button type="button" onClick={() => handleZoom(zoom + 10)}>+</button>
+          </div>
         </div>
 
         {/* Right Sidebar: Figma Design Inspector + WordPress Page Settings */}
@@ -507,6 +562,67 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
           )}
         </aside>
       </div>
+
+      {/* Right-click Context Menu */}
+      {ctxMenu && (
+        <div
+          className="studio-context-menu"
+          style={{ top: ctxMenu.y, left: ctxMenu.x }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              duplicateSelected();
+              setCtxMenu(null);
+            }}
+          >
+            <i className="fa-regular fa-clone" />
+            <span>Дублирай елемента</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              moveSelected(-1);
+              setCtxMenu(null);
+            }}
+          >
+            <i className="fa-solid fa-arrow-up" />
+            <span>Премести нагоре</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              moveSelected(1);
+              setCtxMenu(null);
+            }}
+          >
+            <i className="fa-solid fa-arrow-down" />
+            <span>Премести надолу</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              toggleOutlines();
+              setCtxMenu(null);
+            }}
+          >
+            <i className="fa-solid fa-vector-square" />
+            <span>{showOutlines ? 'Скрий контури' : 'Покажи контури'}</span>
+          </button>
+          <button
+            type="button"
+            className="danger"
+            onClick={() => {
+              deleteSelected();
+              setCtxMenu(null);
+            }}
+          >
+            <i className="fa-solid fa-trash" />
+            <span>Изтрий</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }

@@ -1,9 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import CodeMirror from '@uiw/react-codemirror';
-import { html as htmlLang } from '@codemirror/lang-html';
-import { css as cssLang } from '@codemirror/lang-css';
-import { javascript as jsLang } from '@codemirror/lang-javascript';
-import { oneDark } from '@codemirror/theme-one-dark';
+import React, { useMemo, useRef, useState } from 'react';
+import Editor from '@monaco-editor/react';
 
 function splitHtmlAndCss(raw) {
   const source = String(raw || '');
@@ -48,6 +44,7 @@ export default function VsCodeIde({
 }) {
   const isSingleCss = mode === 'theme';
   const isSingleHtml = mode === 'template';
+  const monacoEditorRef = useRef(null);
 
   const parsed = useMemo(() => splitHtmlAndCss(value), [value]);
 
@@ -75,6 +72,9 @@ export default function VsCodeIde({
   const [panelTab, setPanelTab] = useState('problems');
   const [searchQuery, setSearchQuery] = useState('');
   const [cursor, setCursor] = useState({ ln: 1, col: 1 });
+  const [wordWrap, setWordWrap] = useState('on');
+  const [zoomPct, setZoomPct] = useState(100);
+  const [ctxMenu, setCtxMenu] = useState(null); // { x, y, target }
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [paletteQuery, setPaletteQuery] = useState('');
 
@@ -99,17 +99,18 @@ export default function VsCodeIde({
   }, [isSingleCss, isSingleHtml, value, parsed, meta]);
 
   function handleCodeChange(nextVal) {
+    const val = nextVal ?? '';
     if (isSingleCss || isSingleHtml) {
-      onChange(nextVal);
+      onChange(val);
       return;
     }
     if (activeFile === 'page.html') {
-      onChange(combineHtmlAndCss(nextVal, parsed.cssPart));
+      onChange(combineHtmlAndCss(val, parsed.cssPart));
     } else if (activeFile === 'styles.css') {
-      onChange(combineHtmlAndCss(parsed.htmlPart, nextVal));
+      onChange(combineHtmlAndCss(parsed.htmlPart, val));
     } else if (activeFile === 'meta.json' && onMetaChange) {
       try {
-        const nextMeta = JSON.parse(nextVal);
+        const nextMeta = JSON.parse(val);
         onMetaChange({
           ...(nextMeta.title !== undefined ? { title: String(nextMeta.title) } : {}),
           ...(nextMeta.slug !== undefined ? { slug: String(nextMeta.slug) } : {}),
@@ -137,23 +138,13 @@ export default function VsCodeIde({
   }
 
   function formatCurrentFile() {
-    const current = fileContents[activeFile] || '';
-    if (activeFile.endsWith('.json')) {
-      try {
-        handleCodeChange(JSON.stringify(JSON.parse(current), null, 2));
-      } catch {}
-    } else if (activeFile.endsWith('.html')) {
-      const formatted = current.replace(/>\s*</g, '>\n<').trim();
-      handleCodeChange(formatted);
-    } else if (activeFile.endsWith('.css')) {
-      const formatted = current.replace(/\{/g, ' {\n  ').replace(/;\s*/g, ';\n  ').replace(/\s*\}/g, '\n}\n').trim();
-      handleCodeChange(formatted);
+    const ed = monacoEditorRef.current;
+    if (ed) {
+      ed.getAction('editor.action.formatDocument')?.run();
     }
   }
 
   const activeMeta = initialFiles.find((f) => f.id === activeFile) || initialFiles[0];
-  const cmExtension =
-    activeMeta.lang === 'css' ? [cssLang()] : activeMeta.lang === 'json' ? [jsLang()] : [htmlLang()];
 
   const previewDoc = useMemo(() => {
     if (isSingleCss) {
@@ -172,7 +163,11 @@ export default function VsCodeIde({
     const issues = [];
     const htmlStr = fileContents['page.html'] || fileContents['template.html'] || '';
     if (htmlStr.includes('<script')) {
-      issues.push({ type: 'warning', file: activeFile, msg: 'Открит е <script> таг — ще бъде премахнат при публикуване от защитния филтър.' });
+      issues.push({
+        type: 'warning',
+        file: activeFile,
+        msg: 'Открит е <script> таг — ще бъде премахнат при публикуване от защитния филтър.',
+      });
     }
     if (mode === 'page' && !meta?.title?.trim()) {
       issues.push({ type: 'warning', file: 'meta.json', msg: 'Липсва заглавие на страницата.' });
@@ -199,7 +194,11 @@ export default function VsCodeIde({
   };
 
   return (
-    <div className="vsc-workbench" style={{ height }}>
+    <div
+      className="vsc-workbench"
+      style={{ height }}
+      onClick={() => ctxMenu && setCtxMenu(null)}
+    >
       {/* VS Code Title Bar */}
       <div className="vsc-titlebar">
         <div className="vsc-window-dots" aria-hidden="true">
@@ -214,7 +213,7 @@ export default function VsCodeIde({
           title="Отвори командна палитра"
         >
           <i className="fa-solid fa-magnifying-glass" />
-          <span>philosophy-cms — {activeFile}</span>
+          <span>philosophy-cms — {activeFile} (VS Code Web)</span>
         </button>
         <div className="vsc-title-actions">
           <button
@@ -279,7 +278,17 @@ export default function VsCodeIde({
                 }}
               >
                 <i className="fa-solid fa-wand-magic-sparkles" />
-                <span>Format Document (Prettier)</span>
+                <span>Format Document</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWordWrap(wordWrap === 'on' ? 'off' : 'on');
+                  setPaletteOpen(false);
+                }}
+              >
+                <i className="fa-solid fa-align-left" />
+                <span>Toggle Word Wrap</span>
               </button>
               <button
                 type="button"
@@ -341,6 +350,11 @@ export default function VsCodeIde({
                         type="button"
                         className={`vsc-tree-file ${activeFile === f.id ? 'active' : ''}`}
                         onClick={() => openFile(f.id)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          openFile(f.id);
+                          setCtxMenu({ x: e.clientX, y: e.clientY, file: f });
+                        }}
                       >
                         {fileIcon(f.lang)}
                         <span>{f.name}</span>
@@ -369,7 +383,9 @@ export default function VsCodeIde({
                       className="vsc-search-hit"
                       onClick={() => openFile(m.fileId)}
                     >
-                      <strong>{m.fileId}:{m.line}</strong>
+                      <strong>
+                        {m.fileId}:{m.line}
+                      </strong>
                       <small>{m.preview}</small>
                     </button>
                   ))}
@@ -390,11 +406,18 @@ export default function VsCodeIde({
                       type="button"
                       className="vsc-snippet-item"
                       onClick={() => {
-                        const targetFile = s.lang === 'css' && !isSingleHtml ? (isSingleCss ? 'theme.css' : 'styles.css') : initialFiles[0].id;
+                        const targetFile =
+                          s.lang === 'css' && !isSingleHtml
+                            ? isSingleCss
+                              ? 'theme.css'
+                              : 'styles.css'
+                            : initialFiles[0].id;
                         openFile(targetFile);
                         const prev = fileContents[targetFile] || '';
-                        if (targetFile === 'page.html') onChange(combineHtmlAndCss(prev + '\n' + s.code, parsed.cssPart));
-                        else if (targetFile === 'styles.css') onChange(combineHtmlAndCss(parsed.htmlPart, prev + '\n' + s.code));
+                        if (targetFile === 'page.html')
+                          onChange(combineHtmlAndCss(prev + '\n' + s.code, parsed.cssPart));
+                        else if (targetFile === 'styles.css')
+                          onChange(combineHtmlAndCss(parsed.htmlPart, prev + '\n' + s.code));
                         else onChange(prev + '\n' + s.code);
                       }}
                     >
@@ -440,7 +463,7 @@ export default function VsCodeIde({
                   );
                 })}
                 <div className="vsc-tabs-actions">
-                  <button type="button" onClick={formatCurrentFile} title="Форматирай кода">
+                  <button type="button" onClick={formatCurrentFile} title="Форматирай документа (Format)">
                     <i className="fa-solid fa-wand-magic-sparkles" />
                   </button>
                 </div>
@@ -455,27 +478,34 @@ export default function VsCodeIde({
                 <span className="current">{activeMeta.name}</span>
               </div>
 
-              {/* CodeMirror 6 */}
+              {/* Real VS Code Monaco Editor */}
               <div className="vsc-code-wrap">
-                <CodeMirror
-                  value={fileContents[activeFile] || ''}
+                <Editor
                   height="100%"
-                  theme={oneDark}
-                  extensions={cmExtension}
+                  path={activeFile}
+                  language={activeMeta.lang}
+                  value={fileContents[activeFile] || ''}
+                  theme="vs-dark"
                   onChange={handleCodeChange}
-                  onUpdate={(update) => {
-                    if (update.selectionSet) {
-                      const pos = update.state.selection.main.head;
-                      const line = update.state.doc.lineAt(pos);
-                      setCursor({ ln: line.number, col: pos - line.from + 1 });
-                    }
+                  onMount={(editor) => {
+                    monacoEditorRef.current = editor;
+                    editor.onDidChangeCursorPosition((e) => {
+                      setCursor({ ln: e.position.lineNumber, col: e.position.column });
+                    });
                   }}
-                  basicSetup={{
-                    lineNumbers: true,
-                    foldGutter: true,
-                    autocompletion: true,
-                    highlightActiveLine: true,
-                    highlightActiveLineGutter: true,
+                  options={{
+                    fontSize: Math.round(13.5 * (zoomPct / 100)),
+                    fontFamily: "'JetBrains Mono', Consolas, 'Courier New', monospace",
+                    minimap: { enabled: true },
+                    contextmenu: true,
+                    wordWrap,
+                    automaticLayout: true,
+                    tabSize: 2,
+                    bracketPairColorization: { enabled: true },
+                    smoothScrolling: true,
+                    cursorBlinking: 'smooth',
+                    padding: { top: 10 },
+                    scrollBeyondLastLine: false,
                   }}
                 />
               </div>
@@ -556,7 +586,7 @@ export default function VsCodeIde({
                   )
                 ) : (
                   <div className="vsc-output-log">
-                    [philosophy-cms] Live Preview готов · HTML ({(fileContents['page.html'] || '').length} B) · CSS ({(fileContents['styles.css'] || '').length} B)
+                    [philosophy-cms] Monaco VS Code Engine активен · HTML ({(fileContents['page.html'] || '').length} B) · CSS ({(fileContents['styles.css'] || '').length} B)
                   </div>
                 )}
               </div>
@@ -564,6 +594,46 @@ export default function VsCodeIde({
           )}
         </div>
       </div>
+
+      {/* Right-click Context Menu */}
+      {ctxMenu && (
+        <div
+          className="vsc-context-menu"
+          style={{ top: ctxMenu.y, left: ctxMenu.x }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              formatCurrentFile();
+              setCtxMenu(null);
+            }}
+          >
+            <i className="fa-solid fa-wand-magic-sparkles" />
+            <span>Format Document</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(fileContents[ctxMenu.file.id] || '');
+              setCtxMenu(null);
+            }}
+          >
+            <i className="fa-regular fa-copy" />
+            <span>Copy File Content</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setPreviewOpen(!previewOpen);
+              setCtxMenu(null);
+            }}
+          >
+            <i className="fa-solid fa-eye" />
+            <span>Toggle Live Preview</span>
+          </button>
+        </div>
+      )}
 
       {/* Status Bar */}
       <footer className="vsc-statusbar">
@@ -576,11 +646,26 @@ export default function VsCodeIde({
           </button>
         </div>
         <div className="vsc-status-right">
-          <span>Ln {cursor.ln}, Col {cursor.col}</span>
+          <span>
+            Ln {cursor.ln}, Col {cursor.col}
+          </span>
+          <div className="vsc-zoom-bar" title="Мащаб на редактора">
+            <button type="button" onClick={() => setZoomPct((z) => Math.max(70, z - 10))}>−</button>
+            <button type="button" onClick={() => setZoomPct(100)}>{zoomPct}%</button>
+            <button type="button" onClick={() => setZoomPct((z) => Math.min(180, z + 10))}>+</button>
+          </div>
           <span>UTF-8</span>
           <span>{activeMeta.lang.toUpperCase()}</span>
+          <button
+            type="button"
+            className="vsc-status-item"
+            onClick={() => setWordWrap(wordWrap === 'on' ? 'off' : 'on')}
+            title="Превключи Word Wrap"
+          >
+            Wrap: {wordWrap === 'on' ? 'On' : 'Off'}
+          </button>
           <button type="button" className="vsc-status-item" onClick={formatCurrentFile}>
-            Prettier
+            Format
           </button>
           <button type="button" className="vsc-status-item" onClick={() => setPreviewOpen(!previewOpen)}>
             {previewOpen ? '● Live' : '○ Preview'}
