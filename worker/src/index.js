@@ -90,7 +90,7 @@ async function publish(env) {
   const settings = await rows(env, 'SELECT key,value FROM settings');
   const values = Object.fromEntries(settings.map(item => [item.key,item.value]));
   const parseSetting = (key, fallback) => { try { return JSON.parse(values[key] || 'null') ?? fallback } catch { return fallback } };
-  const snapshot = { pages:pages.map(page=>({...page,content:sanitizePageContent(page.content)})), templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:safeCss(theme?.styles||''), site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''}, siteConfig:parseSetting('siteConfig',{headerTagline:'',footerText:values.siteDescription||'Място за текстове и идеи.',searchEnabled:true,searchPlaceholder:'Търси в сайта…',menu:[]}), fonts:parseSetting('siteFonts',{families:['DM Sans','Cormorant Garamond','Manrope'],body:'DM Sans',heading:'Cormorant Garamond'}) };
+  const snapshot = { pages:pages.map(page=>({...page,content:sanitizePageContent(page.content)})), templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:safeCss(theme?.styles||''), site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''}, siteConfig:{headerTagline:'',footerText:values.siteDescription||'Място за текстове и идеи.',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',menu:[],...parseSetting('siteConfig',{})}, fonts:parseSetting('siteFonts',{families:['DM Sans','Cormorant Garamond','Manrope'],body:'DM Sans',heading:'Cormorant Garamond'}) };
   const serialized = JSON.stringify(snapshot, null, 2);
   if (new TextEncoder().encode(serialized).length > 900000) throw new Error('Съдържанието за публикуване надхвърля лимита на GitHub файла.');
   const path = 'web/public/content.json', branch = env.GITHUB_BRANCH || 'main';
@@ -166,9 +166,9 @@ async function handle(request, env) {
     await publish(env);return reply({ok:true,published:true,...fontConfig});
   }
   if(path==='/site-config'&&request.method==='GET'){
-    if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);
     const row=await first(env,'SELECT value FROM settings WHERE key=?','siteConfig');
-    try{return reply(JSON.parse(row?.value||'null')||{headerTagline:'',footerText:'',searchEnabled:true,searchPlaceholder:'Търси в сайта…',menu:[]})}catch{return reply({headerTagline:'',footerText:'',searchEnabled:true,searchPlaceholder:'Търси в сайта…',menu:[]})}
+    const defaults={headerTagline:'',footerText:'',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',menu:[]};
+    try{return reply({...defaults,...(JSON.parse(row?.value||'null')||{})})}catch{return reply(defaults)}
   }
   if(path==='/site-config'&&request.method==='PUT'){
     if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);
@@ -186,7 +186,7 @@ async function handle(request, env) {
       }
     }
     for(const item of menu)if(item.parentId){const parent=menu.find(row=>row.id===item.parentId);if(!parent||parent.kind!=='group'||item.kind!=='link')return reply({error:'Подменюто трябва да е връзка в съществуващ dropdown.'},400)}
-    const config={headerTagline:text(body.headerTagline,120),footerText:text(body.footerText,500),searchEnabled:!!body.searchEnabled,searchPlaceholder:text(body.searchPlaceholder,80)||'Търси в сайта…',menu};
+    const config={headerTagline:text(body.headerTagline,120),footerText:text(body.footerText,500),searchEnabled:!!body.searchEnabled,searchPlaceholder:text(body.searchPlaceholder,80)||'Търси в сайта…',themeSwitcher:body.themeSwitcher!==false,defaultTheme:['light','dark','system'].includes(body.defaultTheme)?body.defaultTheme:'system',menu};
     await run(env,'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','siteConfig',JSON.stringify(config));
     await publish(env);return reply({ok:true,published:true,...config});
   }

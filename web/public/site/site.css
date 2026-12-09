@@ -201,6 +201,7 @@ body {
   transform: translateY(-1px);
 }
 #site-search-toggle[hidden] { display: none; }
+#theme-toggle[hidden] { display: none; }
 
 #site-content {
   flex: 1;

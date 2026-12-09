@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import StudioEditor from './StudioEditor.jsx';
 import VsCodeIde from './VsCodeIde.jsx';
+import { SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
 
 export default function PageEditorModal({ item, user, onClose, onSaved, flash }) {
   const draftKey = `${user.id}-${item?.id || 'new'}`;
@@ -37,6 +38,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
   );
   const [saving, setSaving] = useState(false);
   const [theme, setTheme] = useState(() => localStorage.getItem('cms-editor-theme') || 'light');
+  const [siteTheme, setSiteTheme] = useState('light');
   const [fontConfig, setFontConfig] = useState({ families: ['DM Sans', 'Cormorant Garamond', 'Manrope'], body: 'DM Sans', heading: 'Cormorant Garamond' });
   const [fontsLoaded, setFontsLoaded] = useState(false);
 
@@ -108,6 +110,13 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
 
   useEffect(() => {
     api('/fonts').then(setFontConfig).catch(() => {}).finally(() => setFontsLoaded(true));
+  }, []);
+
+  useEffect(() => {
+    api('/site-config').then((config) => {
+      const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      setSiteTheme(config.defaultTheme === 'light' || config.defaultTheme === 'dark' ? config.defaultTheme : systemTheme);
+    }).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -288,6 +297,17 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
             type="button"
             className="btn btn-light btn-small"
             onClick={() => {
+              const next = siteTheme === 'light' ? 'dark' : 'light';
+              setSiteTheme(next);
+            }}
+            title="Смени темата на сайта в прегледа"
+          >
+            <i className={`fa-solid ${siteTheme === 'dark' ? 'fa-sun' : 'fa-moon'}`} /> {siteTheme === 'dark' ? 'Тъмна тема на сайта' : 'Светла тема на сайта'}
+          </button>
+          <button
+            type="button"
+            className="btn btn-light btn-small"
+            onClick={() => {
               const next = theme === 'light' ? 'dark' : 'light';
               setTheme(next);
               localStorage.setItem('cms-editor-theme', next);
@@ -312,6 +332,8 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
             onChange={(content) => updateDraft({ content })}
             sidebarContent={pageSettingsSidebar}
             fonts={fontConfig}
+            siteTheme={siteTheme}
+            onSiteThemeChange={setSiteTheme}
           /> : <div className="studio-loading"><i className="fa-solid fa-spinner fa-spin" /> Зареждам шрифтовете…</div>
         )}
 
@@ -322,6 +344,8 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
             onChange={(content) => updateDraft({ content })}
             meta={draft}
             onMetaChange={updateDraft}
+            siteTheme={siteTheme}
+            onSiteThemeChange={setSiteTheme}
             height="calc(100vh - 58px)"
           />
         )}
@@ -348,7 +372,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
               title="Преглед на страницата"
               className={`preview-frame ${previewDevice}`}
               sandbox="allow-same-origin"
-              srcDoc={`<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:32px;font-family:'DM Sans',system-ui,sans-serif;color:#1b1e1a;line-height:1.6}</style></head><body>${draft.content || ''}</body></html>`}
+              srcDoc={`<!doctype html><html data-theme="${siteTheme}"><head><meta charset="utf-8"><style>${SITE_THEME_PREVIEW_CSS}</style></head><body>${draft.content || ''}</body></html>`}
             />
           </div>
         )}

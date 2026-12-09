@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
 import { initVimMode } from 'monaco-vim';
+import { SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
 
 function splitHtmlAndCss(raw) {
   const source = String(raw || '');
@@ -63,6 +64,8 @@ export default function VsCodeIde({
   onMetaChange,
   height = 'calc(100vh - 130px)',
   isStandalone = false,
+  siteTheme = 'light',
+  onSiteThemeChange,
 }) {
   const isSingleCss = mode === 'theme';
   const isSingleHtml = mode === 'template';
@@ -95,6 +98,13 @@ export default function VsCodeIde({
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [previewOpen, setPreviewOpen] = useState(!isSingleCss);
   const [previewDevice, setPreviewDevice] = useState('desktop');
+  const [localSiteTheme, setLocalSiteTheme] = useState(() => localStorage.getItem('cms-site-theme-preview') || 'light');
+  const activeSiteTheme = onSiteThemeChange ? siteTheme : localSiteTheme;
+  const toggleSiteTheme = () => {
+    const next = activeSiteTheme === 'dark' ? 'light' : 'dark';
+    if (onSiteThemeChange) onSiteThemeChange(next);
+    else { setLocalSiteTheme(next); localStorage.setItem('cms-site-theme-preview', next); }
+  };
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState('terminal'); // problems | output | terminal
   const [searchQuery, setSearchQuery] = useState('');
@@ -258,16 +268,21 @@ export default function VsCodeIde({
 
   const previewDoc = useMemo(() => {
     if (isSingleCss) {
-      return `<!doctype html><html><head><style>${value || ''}</style></head><body style="padding:24px;font-family:sans-serif"><h1>Примерен преглед на тема</h1><p>Това е параграф с активните CSS стилове.</p><a href="#">Примерна връзка</a></body></html>`;
+      return `<!doctype html><html data-theme="${activeSiteTheme}"><head><style>${SITE_THEME_PREVIEW_CSS}\n${value || ''}</style></head><body><h1>Примерен преглед на тема</h1><p>Това е параграф с активните CSS стилове.</p><a href="#">Примерна връзка</a></body></html>`;
     }
     if (isSingleHtml) {
-      return (value || '')
+      const doc = (value || '')
         .replaceAll('{{title}}', 'Заглавие на страницата')
         .replaceAll('{{summary}}', 'Кратко описание на философския текст.')
         .replaceAll('{{content}}', '<p>Основно съдържание на статията...</p>');
+      if (/<html\b/i.test(doc)) {
+        const themed = doc.replace(/<html\b([^>]*)>/i, (_, attrs) => `<html${attrs.replace(/\sdata-theme=(['"])[^'"]*\1/i, '')} data-theme="${activeSiteTheme}">`);
+        return /<head\b[^>]*>/i.test(themed) ? themed.replace(/<head\b[^>]*>/i, (head) => `${head}<style>${SITE_THEME_PREVIEW_CSS}</style>`) : themed.replace(/<html\b[^>]*>/i, (html) => `${html}<head><style>${SITE_THEME_PREVIEW_CSS}</style></head>`);
+      }
+      return `<!doctype html><html data-theme="${activeSiteTheme}"><head><style>${SITE_THEME_PREVIEW_CSS}</style></head><body>${doc}</body></html>`;
     }
-    return `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;padding:24px;font-family:'DM Sans',system-ui,sans-serif;color:#1b1e1a;line-height:1.6}${parsed.cssPart}</style></head><body>${parsed.htmlPart}</body></html>`;
-  }, [isSingleCss, isSingleHtml, value, parsed]);
+    return `<!doctype html><html data-theme="${activeSiteTheme}"><head><meta charset="utf-8"><style>${SITE_THEME_PREVIEW_CSS}\n${parsed.cssPart}</style></head><body>${parsed.htmlPart}</body></html>`;
+  }, [isSingleCss, isSingleHtml, value, parsed, activeSiteTheme]);
 
   const diagnostics = useMemo(() => {
     const issues = [];
@@ -387,6 +402,9 @@ export default function VsCodeIde({
           >
             <i className="fa-solid fa-eye" />
           </button>
+          {mode === 'page' && <button type="button" className="vsc-title-btn" title={`Преглед на сайта: ${activeSiteTheme === 'dark' ? 'тъмна' : 'светла'} тема`} aria-label="Смени темата на сайта в IDE прегледа" onClick={toggleSiteTheme}>
+            <i className={`fa-solid ${activeSiteTheme === 'dark' ? 'fa-sun' : 'fa-moon'}`} />
+          </button>}
         </div>
       </div>
 

@@ -8,6 +8,7 @@ import navbarPlugin from 'grapesjs-navbar';
 import exportPlugin from 'grapesjs-plugin-export';
 import gradientPlugin from 'grapesjs-style-gradient';
 import { api } from '../api.js';
+import { SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
 import 'grapesjs/dist/css/grapes.min.css';
 
 const GOOGLE_SITES_LAYOUTS = [
@@ -104,7 +105,7 @@ const SITE_THEME_PRESETS = [
   { id: 'nocturne', name: 'Тъмен кабинет', swatch: ['#171a1f', '#df9476', '#edf0f4'], font: 'Georgia, serif', bg: '#171a1f', text: '#edf0f4' },
 ];
 
-export default function StudioEditor({ value, onChange, sidebarContent, fonts }) {
+export default function StudioEditor({ value, onChange, sidebarContent, fonts, siteTheme = 'light', onSiteThemeChange }) {
   const hostRef = useRef(null);
   const editorRef = useRef(null);
   const imageUploadRef = useRef(null);
@@ -114,6 +115,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
   const zoomRef = useRef(100);
   const nudgeRef = useRef(new Map());
   const guidesEnabledRef = useRef(true);
+  const siteThemeRef = useRef(siteTheme);
+  siteThemeRef.current = siteTheme;
   const componentClipboardRef = useRef({ items: [], parent: null, index: null });
   const clipboardHistoryRef = useRef([]);
 
@@ -269,6 +272,14 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
         guideLayer.style.cssText = 'position:fixed;inset:0;z-index:2147483000;pointer-events:none;overflow:hidden';
         frameDoc.body.append(guideLayer);
       }
+      frameDoc.documentElement.dataset.theme = siteThemeRef.current;
+      let themeStyle = frameDoc.getElementById('cms-site-theme-preview');
+      if (!themeStyle) {
+        themeStyle = frameDoc.createElement('style');
+        themeStyle.id = 'cms-site-theme-preview';
+        frameDoc.head.append(themeStyle);
+      }
+      themeStyle.textContent = SITE_THEME_PREVIEW_CSS;
       let guideFrame = 0;
       const updateGuides = () => {
         cancelAnimationFrame(guideFrame);
@@ -329,7 +340,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
           ed.Canvas.setCoords(coords.x + x, coords.y + y);
           setCanvasPosition({ x: coords.x + x, y: coords.y + y });
         }
-      });
+      }, true);
 
       frameDoc.addEventListener('contextmenu', (e) => {
         e.preventDefault();
@@ -389,6 +400,11 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
       ed.destroy();
     };
   }, []);
+
+  useEffect(() => {
+    const frameDoc = editorRef.current?.Canvas.getFrameEl()?.contentDocument;
+    if (frameDoc) frameDoc.documentElement.dataset.theme = siteTheme;
+  }, [siteTheme]);
 
   function insertHtml(htmlSnippet) {
     const ed = editorRef.current;
@@ -495,8 +511,9 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
 
   function handleComponentClipboardShortcut(event) {
     const editable = event.target?.isContentEditable || event.target?.closest?.('input,textarea,select,[contenteditable="true"]');
-    if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'v' && !editable) {
+    if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'v') {
       event.preventDefault();
+      event.stopImmediatePropagation();
       setClipboardHistoryOpen((open) => !open);
       setCtxMenu(null);
       return true;
@@ -599,8 +616,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
         panCanvas(event.key === 'ArrowLeft' ? step : event.key === 'ArrowRight' ? -step : 0, event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0);
       }
     };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [navTool]);
 
   return (
@@ -698,6 +715,9 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
             <button type="button" title="Мащаб · Ctrl + / Ctrl -" onClick={() => handleZoom(100)}>{zoom}%</button>
             <button type="button" onClick={() => handleZoom(zoom + 10)}>+</button>
           </div>
+          <button type="button" className="studio-icon-btn" title={`Преглед на сайта: ${siteTheme === 'dark' ? 'тъмна' : 'светла'} тема`} aria-label="Смени темата на сайта в прегледа" onClick={() => onSiteThemeChange?.(siteTheme === 'dark' ? 'light' : 'dark')}>
+            <i className={`fa-solid ${siteTheme === 'dark' ? 'fa-sun' : 'fa-moon'}`} />
+          </button>
           <button
             type="button"
             className={`studio-icon-btn studio-panel-toggle ${leftOpen ? 'active' : ''}`}

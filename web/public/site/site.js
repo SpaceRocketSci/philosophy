@@ -1,6 +1,7 @@
 const themeKey = 'philosophy-site-theme';
+let siteThemeSwitcherEnabled = true;
 
-function setSiteTheme(mode) {
+function setSiteTheme(mode, persist = siteThemeSwitcherEnabled) {
   document.documentElement.dataset.theme = mode;
   const button = document.querySelector('#theme-toggle');
   if (button) {
@@ -9,12 +10,12 @@ function setSiteTheme(mode) {
   }
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) metaTheme.setAttribute('content', mode === 'dark' ? '#121519' : '#faf8f3');
-  localStorage.setItem(themeKey, mode);
+  if (persist) localStorage.setItem(themeKey, mode);
 }
 
 const savedTheme = localStorage.getItem(themeKey);
 const systemDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-setSiteTheme(savedTheme || (systemDark ? 'dark' : 'light'));
+setSiteTheme(savedTheme || (systemDark ? 'dark' : 'light'), false);
 
 document.querySelector('#theme-toggle')?.addEventListener('click', () => {
   setSiteTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
@@ -115,6 +116,13 @@ async function render() {
     const data = await res.json();
     const site = data.site || {};
     const siteConfig = data.siteConfig || {};
+    siteThemeSwitcherEnabled = siteConfig.themeSwitcher !== false;
+    const themeToggle = document.querySelector('#theme-toggle');
+    if (themeToggle) themeToggle.hidden = !siteThemeSwitcherEnabled;
+    const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    const defaultTheme = siteConfig.defaultTheme === 'light' || siteConfig.defaultTheme === 'dark' ? siteConfig.defaultTheme : systemTheme;
+    const savedTheme = siteThemeSwitcherEnabled ? localStorage.getItem(themeKey) : null;
+    setSiteTheme(savedTheme || defaultTheme, false);
     const pages = data.pages || [];
     const slug = decodeURIComponent(location.hash.slice(1));
     const page = pages.find(p => p.slug === slug) || pages[0];
