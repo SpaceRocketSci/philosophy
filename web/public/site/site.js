@@ -36,6 +36,77 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
   "'": '&#39;'
 }[c]));
 
+function renderSiteMenu(menu, pages, currentPage) {
+  if (!menu?.length) return pages.map(page => {
+    const active = currentPage?.slug === page.slug;
+    return `<a href="#${encodeURIComponent(page.slug)}"${active ? ' aria-current="page"' : ''}>${esc(page.title)}</a>`;
+  }).join('');
+  const publishedSlugs = new Set(pages.map(page => page.slug));
+  const items = menu.filter(item => item.kind === 'group' || /^https:\/\//i.test(item.href) || (item.href || '').startsWith('#') && publishedSlugs.has(item.href.slice(1)));
+  return items.filter(item => !item.parentId).map(item => {
+    if (item.kind === 'group') {
+      const links = items.filter(child => child.parentId === item.id).map(child => {
+        const external = /^https:\/\//i.test(child.href);
+        return `<a href="${esc(child.href)}"${external ? ' target="_blank" rel="noopener noreferrer"' : ''}>${esc(child.label)}</a>`;
+      }).join('');
+      return links ? `<details class="site-nav-dropdown"><summary>${esc(item.label)}</summary><div class="site-nav-dropdown-menu">${links}</div></details>` : '';
+    }
+    const active = item.href === `#${currentPage?.slug}`;
+    const external = /^https:\/\//i.test(item.href);
+    return `<a href="${esc(item.href)}"${active ? ' aria-current="page"' : ''}${external ? ' target="_blank" rel="noopener noreferrer"' : ''}>${esc(item.label)}</a>`;
+  }).join('');
+}
+
+function applySiteFonts(fontConfig) {
+  const fonts = fontConfig?.families?.length ? fontConfig.families : ['DM Sans', 'Cormorant Garamond', 'Manrope'];
+  const body = fonts.includes(fontConfig?.body) ? fontConfig.body : 'DM Sans';
+  const heading = fonts.includes(fontConfig?.heading) ? fontConfig.heading : 'Cormorant Garamond';
+  document.documentElement.style.setProperty('--sans', `"${body}", sans-serif`);
+  document.documentElement.style.setProperty('--serif', `"${heading}", Georgia, serif`);
+  document.querySelectorAll('link[data-site-font]').forEach(link => link.remove());
+  [...new Set(fonts)].forEach(family => {
+    const link = document.createElement('link');
+    link.rel = 'stylesheet';
+    link.dataset.siteFont = family;
+    const params = new URLSearchParams({ family: `${family}:wght@400;500;600;700`, display: 'swap' });
+    link.href = `https://fonts.googleapis.com/css2?${params}`;
+    document.head.append(link);
+  });
+}
+
+function setupSiteSearch(config, pages) {
+  const toggle = document.querySelector('#site-search-toggle');
+  const panel = document.querySelector('#site-search-panel');
+  const form = document.querySelector('#site-search-form');
+  const input = document.querySelector('#site-search-input');
+  const results = document.querySelector('#site-search-results');
+  const enabled = config?.searchEnabled !== false;
+  toggle.hidden = !enabled;
+  if (!enabled) { panel.hidden = true; return; }
+  toggle.setAttribute('aria-expanded', String(!panel.hidden));
+  input.placeholder = config?.searchPlaceholder || 'Търси в сайта…';
+  toggle.onclick = () => {
+    panel.hidden = !panel.hidden;
+    toggle.setAttribute('aria-expanded', String(!panel.hidden));
+    if (!panel.hidden) input.focus();
+  };
+  panel.onkeydown = event => {
+    if (event.key === 'Escape') { panel.hidden = true; toggle.setAttribute('aria-expanded', 'false'); toggle.focus(); }
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    const query = input.value.trim().toLocaleLowerCase('bg');
+    if (!query) { results.innerHTML = '<p class="site-search-hint">Въведи дума или фраза за търсене.</p>'; return; }
+    const matches = pages.map(page => {
+      const doc = new DOMParser().parseFromString(page.content || '', 'text/html');
+      doc.querySelectorAll('style,script').forEach(node => node.remove());
+      const text = `${page.title} ${page.summary || ''} ${doc.body.textContent || ''}`;
+      return { page, text: text.toLocaleLowerCase('bg') };
+    }).filter(row => row.text.includes(query)).slice(0, 20);
+    results.innerHTML = matches.length ? matches.map(({ page }) => `<a class="site-search-result" href="#${encodeURIComponent(page.slug)}"><strong>${esc(page.title)}</strong>${page.summary ? `<span>${esc(page.summary)}</span>` : ''}</a>`).join('') : '<p class="site-search-hint">Няма намерени съвпадения.</p>';
+  };
+}
+
 async function render() {
   const content = document.querySelector('#site-content');
   try {
@@ -43,25 +114,25 @@ async function render() {
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const data = await res.json();
     const site = data.site || {};
+    const siteConfig = data.siteConfig || {};
     const pages = data.pages || [];
     const slug = decodeURIComponent(location.hash.slice(1));
     const page = pages.find(p => p.slug === slug) || pages[0];
 
     const brandText = document.querySelector('.brand-text');
     if (brandText) brandText.textContent = site.name || 'Философия';
+    const tagline = document.querySelector('#site-tagline');
+    if (tagline) { tagline.textContent = siteConfig.headerTagline || ''; tagline.hidden = !siteConfig.headerTagline; }
 
     const footerCopy = document.querySelector('#footer-copy');
-    if (footerCopy) footerCopy.textContent = site.description || 'Място за текстове и идеи.';
+    if (footerCopy) footerCopy.textContent = siteConfig.footerText || site.description || 'Място за текстове и идеи.';
 
     const nav = document.querySelector('#site-nav');
     if (nav) {
-      nav.innerHTML = pages
-        .map(p => {
-          const isCurrent = page && p.slug === page.slug;
-          return `<a href="#${encodeURIComponent(p.slug)}"${isCurrent ? ' aria-current="page"' : ''}>${esc(p.title)}</a>`;
-        })
-        .join('');
+      nav.innerHTML = renderSiteMenu(siteConfig.menu, pages, page);
     }
+    setupSiteSearch(siteConfig, pages);
+    applySiteFonts(data.fonts);
 
     let style = document.querySelector('#theme-css');
     if (!style) {

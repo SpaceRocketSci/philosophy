@@ -6,10 +6,30 @@ const text = (value, limit = 10000) => String(value ?? '').trim().slice(0, limit
 const slugify = value => text(value, 120).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'page';
 const editorConfig = { bold:true,italic:true,underline:true,strike:true,headings:true,lists:true,taskLists:true,links:true,images:true,tables:true,code:true,alignment:true,blockquote:true,highlight:true,textColor:true,scriptText:true,animations:true };
 const safeOptions = {
-  allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img','table','thead','tbody','tr','th','td','span','mark','sub','sup','u','s']),
-  allowedAttributes: { ...sanitizeHtml.defaults.allowedAttributes, a:['href','name','target','rel'], img:['src','alt','width','height','data-animation'], td:['colspan','rowspan','style'], th:['colspan','rowspan','style'], span:['style'], mark:['data-color','style'], p:['style','data-animation'], h1:['style','data-animation'], h2:['style','data-animation'], h3:['style','data-animation'], blockquote:['style','data-animation'] },
-  allowedStyles: { '*': { 'text-align': [/^(left|right|center|justify)$/], color: [/^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\))$/i], 'background-color': [/^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\))$/i] } }
+  allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img','figure','figcaption','table','thead','tbody','tr','th','td','span','mark','sub','sup','u','s']),
+  allowedAttributes: { ...sanitizeHtml.defaults.allowedAttributes, a:['href','name','target','rel','download'], img:['src','alt','width','height','style','loading','data-animation'], figure:['style'], figcaption:['style'], td:['colspan','rowspan','style'], th:['colspan','rowspan','style'], span:['style'], mark:['data-color','style'], p:['style','data-animation'], h1:['style','data-animation'], h2:['style','data-animation'], h3:['style','data-animation'], blockquote:['style','data-animation'] },
+  allowedStyles: { '*': { 'text-align': [/^(left|right|center|justify)$/], color: [/^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\))$/i], 'background-color': [/^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\))$/i], display: [/^(block|inline|inline-block)$/], width: [/^(auto|\d+(?:\.\d+)?(?:px|%|vw))$/], 'max-width': [/^(none|\d+(?:\.\d+)?(?:px|%|vw))$/], height: [/^(auto|\d+(?:\.\d+)?(?:px|%|vh))$/], margin: [/^(auto|0|\d+(?:\.\d+)?(?:px|rem|em|%)\s*(auto|\d+(?:\.\d+)?(?:px|rem|em|%))?(?:\s*\d+(?:\.\d+)?(?:px|rem|em|%))?(?:\s*\d+(?:\.\d+)?(?:px|rem|em|%))?)$/], 'margin-top': [/^(auto|0|\d+(?:\.\d+)?(?:px|rem|em|%))$/], 'margin-bottom': [/^(auto|0|\d+(?:\.\d+)?(?:px|rem|em|%))$/], 'border-radius': [/^\d+(?:\.\d+)?(?:px|rem|em|%)$/], 'font-size': [/^\d+(?:\.\d+)?(?:px|rem|em|%)$/] } }
 };
+const MEDIA_TYPES = {
+  png: { mime: ['image/png'], signature: bytes => bytes.length >= 8 && [137,80,78,71,13,10,26,10].every((value, i) => bytes[i] === value) },
+  jpg: { mime: ['image/jpeg'], signature: bytes => bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 },
+  jpeg: { mime: ['image/jpeg'], signature: bytes => bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 },
+  gif: { mime: ['image/gif'], signature: bytes => ['GIF87a', 'GIF89a'].some(mark => new TextDecoder().decode(bytes.subarray(0, 6)) === mark) },
+  webp: { mime: ['image/webp'], signature: bytes => bytes.length >= 12 && new TextDecoder().decode(bytes.subarray(0, 4)) === 'RIFF' && new TextDecoder().decode(bytes.subarray(8, 12)) === 'WEBP' },
+  pdf: { mime: ['application/pdf'], signature: bytes => new TextDecoder().decode(bytes.subarray(0, 5)) === '%PDF-' },
+  zip: { mime: ['application/zip', 'application/x-zip-compressed'], signature: bytes => bytes.length >= 4 && bytes[0] === 80 && bytes[1] === 75 && [3, 5, 7].includes(bytes[2]) && [4, 6, 8].includes(bytes[3]) },
+  docx: { mime: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'], signature: bytes => bytes.length >= 4 && bytes[0] === 80 && bytes[1] === 75 && [3, 5, 7].includes(bytes[2]) && [4, 6, 8].includes(bytes[3]) },
+  xlsx: { mime: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'], signature: bytes => bytes.length >= 4 && bytes[0] === 80 && bytes[1] === 75 && [3, 5, 7].includes(bytes[2]) && [4, 6, 8].includes(bytes[3]) },
+  pptx: { mime: ['application/vnd.openxmlformats-officedocument.presentationml.presentation'], signature: bytes => bytes.length >= 4 && bytes[0] === 80 && bytes[1] === 75 && [3, 5, 7].includes(bytes[2]) && [4, 6, 8].includes(bytes[3]) },
+  txt: { mime: ['text/plain', 'application/octet-stream'], signature: isSafeTextFile },
+  md: { mime: ['text/markdown', 'text/plain', 'application/octet-stream'], signature: isSafeTextFile },
+  csv: { mime: ['text/csv', 'text/plain', 'application/vnd.ms-excel', 'application/octet-stream'], signature: isSafeTextFile },
+};
+function isSafeTextFile(bytes) {
+  if (bytes.includes(0)) return false;
+  const sample = new TextDecoder('utf-8', { fatal: false }).decode(bytes.subarray(0, Math.min(bytes.length, 8192)));
+  return !/[\x00-\x08\x0b\x0c\x0e-\x1f]/.test(sample);
+}
 const cssProperties = new Set(['display','position','top','right','bottom','left','z-index','float','clear','overflow','width','max-width','min-width','height','max-height','min-height','margin','margin-top','margin-right','margin-bottom','margin-left','padding','padding-top','padding-right','padding-bottom','padding-left','color','background','background-color','font-family','font-size','font-weight','font-style','line-height','letter-spacing','text-align','text-decoration','text-transform','border','border-color','border-width','border-style','border-radius','box-shadow','gap','grid-template-columns','align-items','justify-content','object-fit','opacity']);
 function safeCss(source) {
   const declarations = body => body.split(';').map(part => { const i=part.indexOf(':'); if(i<1)return ''; const key=part.slice(0,i).trim().toLowerCase(), value=part.slice(i+1).trim(); if(!cssProperties.has(key)||!value||/[<>\\]|url\s*\(|expression|javascript:|@import/i.test(value))return ''; if(!/^[a-zA-Z0-9\s#%(),.'"/-]+$/.test(value))return ''; return `${key}:${value}` }).filter(Boolean).join(';');
@@ -69,7 +89,8 @@ async function publish(env) {
   const theme = await first(env, 'SELECT styles FROM themes WHERE active=1');
   const settings = await rows(env, 'SELECT key,value FROM settings');
   const values = Object.fromEntries(settings.map(item => [item.key,item.value]));
-  const snapshot = { pages:pages.map(page=>({...page,content:sanitizePageContent(page.content)})), templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:safeCss(theme?.styles||''), site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''} };
+  const parseSetting = (key, fallback) => { try { return JSON.parse(values[key] || 'null') ?? fallback } catch { return fallback } };
+  const snapshot = { pages:pages.map(page=>({...page,content:sanitizePageContent(page.content)})), templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:safeCss(theme?.styles||''), site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''}, siteConfig:parseSetting('siteConfig',{headerTagline:'',footerText:values.siteDescription||'Място за текстове и идеи.',searchEnabled:true,searchPlaceholder:'Търси в сайта…',menu:[]}), fonts:parseSetting('siteFonts',{families:['DM Sans','Cormorant Garamond','Manrope'],body:'DM Sans',heading:'Cormorant Garamond'}) };
   const serialized = JSON.stringify(snapshot, null, 2);
   if (new TextEncoder().encode(serialized).length > 900000) throw new Error('Съдържанието за публикуване надхвърля лимита на GitHub файла.');
   const path = 'web/public/content.json', branch = env.GITHUB_BRANCH || 'main';
@@ -133,6 +154,42 @@ async function handle(request, env) {
   if(path==='/users'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT id,name,email,role,active,created_at FROM users ORDER BY created_at DESC'))}
   if(path==='/users'&&request.method==='POST'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const body=await request.json(),name=text(body.name,100),email=text(body.email,254).toLowerCase(),role=text(body.role,20);if(!name||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!['admin','editor'].includes(role)||(user.role==='admin'&&role!=='editor'))return reply({error:'Провери името, имейла и ролята.'},400);try{const result=await run(env,'INSERT INTO users(name,email,role) VALUES(?,?,?)',name,email,role);return reply(safeUser(await first(env,'SELECT * FROM users WHERE id=?',result.meta.last_row_id)))}catch{return reply({error:'Вече има профил с този имейл.'},409)}}
   const userMatch=path.match(/^\/users\/(\d+)$/);if(userMatch&&request.method==='PATCH'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(userMatch[1]),target=await first(env,'SELECT * FROM users WHERE id=?',id);if(!target)return reply({error:'Профилът не е намерен.'},404);if(target.role==='owner'||(user.role==='admin'&&target.role==='admin')||id===user.id)return reply({error:'Тази промяна не е разрешена.'},403);await run(env,'UPDATE users SET active=? WHERE id=?', (await request.json()).active?1:0,id);return reply({ok:true})}
+  if(path==='/fonts'&&request.method==='GET'){
+    const row=await first(env,'SELECT value FROM settings WHERE key=?','siteFonts');
+    try{return reply(JSON.parse(row?.value||'null')||{families:['DM Sans','Cormorant Garamond','Manrope'],body:'DM Sans',heading:'Cormorant Garamond'})}catch{return reply({families:['DM Sans','Cormorant Garamond','Manrope'],body:'DM Sans',heading:'Cormorant Garamond'})}
+  }
+  if(path==='/fonts'&&request.method==='PUT'){
+    const body=await request.json(),families=[...new Set((Array.isArray(body.families)?body.families:[]).map(name=>text(name,64)).filter(name=>/^[A-Za-z0-9][A-Za-z0-9 .-]*$/.test(name)))].slice(0,20);
+    if(!families.length)return reply({error:'Добави поне едно валидно име на шрифт.'},400);
+    const fontConfig={families,body:families.includes(body.body)?body.body:families[0],heading:families.includes(body.heading)?body.heading:families[0]};
+    await run(env,'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','siteFonts',JSON.stringify(fontConfig));
+    await publish(env);return reply({ok:true,published:true,...fontConfig});
+  }
+  if(path==='/site-config'&&request.method==='GET'){
+    if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);
+    const row=await first(env,'SELECT value FROM settings WHERE key=?','siteConfig');
+    try{return reply(JSON.parse(row?.value||'null')||{headerTagline:'',footerText:'',searchEnabled:true,searchPlaceholder:'Търси в сайта…',menu:[]})}catch{return reply({headerTagline:'',footerText:'',searchEnabled:true,searchPlaceholder:'Търси в сайта…',menu:[]})}
+  }
+  if(path==='/site-config'&&request.method==='PUT'){
+    if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);
+    const body=await request.json(),input=Array.isArray(body.menu)?body.menu.slice(0,40):[],seen=new Set();
+    const menu=input.map(item=>({id:text(item.id,60),kind:item.kind==='group'?'group':'link',label:text(item.label,80),href:text(item.href,500),parentId:text(item.parentId,60)||null}));
+    for(const item of menu){
+      if(!/^[a-zA-Z0-9_-]{1,60}$/.test(item.id)||seen.has(item.id)||!item.label)return reply({error:'Провери имената и заглавията на менюто.'},400);
+      seen.add(item.id);
+      if(item.kind==='group'&&(item.parentId||item.href))return reply({error:'Dropdown групите могат да бъдат само на първо ниво.'},400);
+      if(item.kind==='link'){
+        const validHash=/^#[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(item.href);
+        let validExternal=false;try{const link=new URL(item.href);validExternal=link.protocol==='https:'&&!link.username&&!link.password}catch{}
+        if(!validHash&&!validExternal)return reply({error:'Връзките трябва да сочат към страница или HTTPS адрес.'},400);
+        if(validHash&&!await first(env,"SELECT id FROM pages WHERE slug=? AND status='published'",item.href.slice(1)))return reply({error:'Менюто сочи към страница, която не е публикувана.'},400);
+      }
+    }
+    for(const item of menu)if(item.parentId){const parent=menu.find(row=>row.id===item.parentId);if(!parent||parent.kind!=='group'||item.kind!=='link')return reply({error:'Подменюто трябва да е връзка в съществуващ dropdown.'},400)}
+    const config={headerTagline:text(body.headerTagline,120),footerText:text(body.footerText,500),searchEnabled:!!body.searchEnabled,searchPlaceholder:text(body.searchPlaceholder,80)||'Търси в сайта…',menu};
+    await run(env,'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','siteConfig',JSON.stringify(config));
+    await publish(env);return reply({ok:true,published:true,...config});
+  }
   if(path==='/settings'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(Object.fromEntries((await rows(env,'SELECT key,value FROM settings')).map(item=>[item.key,item.value])))}
   if(path==='/editor-config'&&request.method==='GET'){const row=await first(env,'SELECT value FROM settings WHERE key=?','editorConfig');let value={};try{value=JSON.parse(row?.value||'{}')}catch{}return reply({...editorConfig,...value})}
   if(path==='/settings'&&request.method==='PUT'){if(user.role!=='owner')return reply({error:'Само собственикът може да променя настройките.'},403);const body=await request.json();for(const key of ['siteName','siteDescription','siteUrl'])if(key in body)await run(env,'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',key,text(body[key],300));if(body.editorConfig)await run(env,'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','editorConfig',JSON.stringify(Object.fromEntries(Object.keys(editorConfig).map(key=>[key,!!body.editorConfig[key]]))));await publish(env);return reply({ok:true,published:true})}
@@ -143,8 +200,23 @@ async function handle(request, env) {
   if(path==='/templates'&&request.method==='POST'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const body=await request.json(),name=text(body.name,100);if(!name)return reply({error:'Въведи име на шаблон.'},400);const result=await run(env,'INSERT INTO templates(name,description,markup) VALUES(?,?,?)',name,text(body.description,500),text(body.markup,50000));await publish(env);return reply({...await first(env,'SELECT * FROM templates WHERE id=?',result.meta.last_row_id),published:true})}
   const templateMatch=path.match(/^\/templates\/(\d+)$/);if(templateMatch&&request.method==='PUT'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(templateMatch[1]),body=await request.json();if(!await first(env,'SELECT id FROM templates WHERE id=?',id))return reply({error:'Шаблонът не е намерен.'},404);await run(env,'UPDATE templates SET name=?,description=?,markup=? WHERE id=?',text(body.name,100)||'Шаблон',text(body.description,500),text(body.markup,50000),id);await publish(env);return reply(await first(env,'SELECT * FROM templates WHERE id=?',id))}
   if(templateMatch&&request.method==='DELETE'){if(user.role!=='owner')return reply({error:'Само собственикът може да изтрива шаблони.'},403);await run(env,'DELETE FROM templates WHERE id=?',Number(templateMatch[1]));await publish(env);return reply({ok:true})}
-  if(path==='/media'&&request.method==='GET'){if(!requireRole('owner','admin','editor'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT name,url,size,created_at updated_at FROM media ORDER BY created_at DESC'))}
-  if(path==='/media'&&request.method==='POST'){if(!requireRole('owner','admin','editor'))return reply({error:'Нямаш права.'},403);const form=await request.formData(),file=form.get('file');if(!(file instanceof File)||file.size>10*1024*1024||!(/^(image\/(png|jpeg|gif|webp|svg\+xml)|application\/pdf)$/i.test(file.type)))return reply({error:'Избери изображение или PDF до 10 MB.'},400);const original=text(file.name,120),extension=original.includes('.')?original.split('.').pop().toLowerCase():'bin';const safeName=`${crypto.randomUUID()}.${extension}`,repoPath=`web/public/uploads/${safeName}`,saved=await github(request,env,repoPath,{method:'PUT',body:JSON.stringify({message:`Upload CMS media: ${safeName}`,branch:env.GITHUB_BRANCH||'main',content:b64(new Uint8Array(await file.arrayBuffer()))})});if(!saved.ok)return reply({error:`GitHub upload failed (${saved.status}).`},502);const url=`${env.GITHUB_PAGES_URL.replace(/\/$/,'')}/uploads/${safeName}`;await run(env,'INSERT INTO media(name,path,url,size) VALUES(?,?,?,?)',original,repoPath,url,file.size);return reply({name:original,url,size:file.size})}
+  if(path==='/media'&&request.method==='GET'){if(!requireRole('owner','admin','editor'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT id,name,url,size,created_at updated_at FROM media ORDER BY created_at DESC'))}
+  if(path==='/media'&&request.method==='POST'){
+    if(!requireRole('owner','admin','editor'))return reply({error:'Нямаш права.'},403);
+    const requestSize=Number(request.headers.get('content-length')||0);
+    if(requestSize>11*1024*1024)return reply({error:'Заявката надвишава ограничението за качване.'},413);
+    const form=await request.formData(),file=form.get('file');
+    if(!(file instanceof File)||file.size===0||file.size>10*1024*1024)return reply({error:'Файлът трябва да е до 10 MB.'},400);
+    const original=text(file.name,120),extension=original.split('.').pop()?.toLowerCase(),type=MEDIA_TYPES[extension];
+    if(!type||!type.mime.includes((file.type||'').toLowerCase()))return reply({error:'Неподдържан тип. Разрешени са PNG, JPEG, GIF, WebP, PDF, TXT, MD, CSV, DOCX, XLSX, PPTX и ZIP.'},400);
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    if(!type.signature(bytes))return reply({error:'Съдържанието на файла не отговаря на избрания тип.'},400);
+    const safeName=`${crypto.randomUUID()}.${extension}`,repoPath=`web/public/uploads/${safeName}`,saved=await github(request,env,repoPath,{method:'PUT',body:JSON.stringify({message:`Upload CMS media: ${safeName}`,branch:env.GITHUB_BRANCH||'main',content:b64(bytes)})});
+    if(!saved.ok)return reply({error:`GitHub upload failed (${saved.status}).`},502);
+    const url=`${env.GITHUB_PAGES_URL.replace(/\/$/,'')}/uploads/${safeName}`;
+    await run(env,'INSERT INTO media(name,path,url,size) VALUES(?,?,?,?)',original,repoPath,url,file.size);
+    return reply({name:original,url,size:file.size});
+  }
   if(path.startsWith('/media/')&&request.method==='DELETE'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(path.slice('/media/'.length)),item=await first(env,'SELECT * FROM media WHERE id=?',id);if(!item)return reply({error:'Файлът не е намерен.'},404);const current=await github(request,env,item.path);if(current.ok){const file=await current.json();await github(request,env,item.path,{method:'DELETE',body:JSON.stringify({message:`Delete CMS media: ${item.name}`,branch:env.GITHUB_BRANCH||'main',sha:file.sha})})}await run(env,'DELETE FROM media WHERE id=?',id);return reply({ok:true})}
   return reply({error:'Няма такъв API маршрут.'},404);
 }

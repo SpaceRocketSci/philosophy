@@ -7,6 +7,7 @@ import formsPlugin from 'grapesjs-plugin-forms';
 import navbarPlugin from 'grapesjs-navbar';
 import exportPlugin from 'grapesjs-plugin-export';
 import gradientPlugin from 'grapesjs-style-gradient';
+import { api } from '../api.js';
 import 'grapesjs/dist/css/grapes.min.css';
 
 const GOOGLE_SITES_LAYOUTS = [
@@ -84,6 +85,13 @@ const QUICK_BLOCKS = [
   { id: 'heading', icon: 'fa-heading', label: 'Заглавие', html: '<h2 style="font-size:32px;margin:24px 0 12px">Ново заглавие</h2>' },
   { id: 'paragraph', icon: 'fa-paragraph', label: 'Абзац', html: '<p style="font-size:17px;line-height:1.75;margin:0 0 16px">Започни да пишеш своя текст тук. Кликни два пъти за директна редакция.</p>' },
   { id: 'button', icon: 'fa-square-check', label: 'Бутон', html: '<a href="#" style="display:inline-block;padding:12px 22px;background:#1a6951;color:#ffffff;border-radius:8px;text-decoration:none;font-weight:600;font-size:14px">Действие</a>' },
+  { id: 'iframe', icon: 'fa-window-maximize', label: 'Iframe', html: '<iframe src="https://example.com" title="Вградено съдържание" style="width:100%;height:420px;border:1px solid #e4e1d6;border-radius:10px" loading="lazy"></iframe>' },
+  { id: 'image', icon: 'fa-image', label: 'Картина', html: '<img src="https://images.unsplash.com/photo-1507842217343-583bb7270b66?w=900&q=80" alt="Изображение" style="width:100%;max-width:720px;border-radius:12px;display:block;margin:16px auto"/>' },
+  { id: 'quote', icon: 'fa-quote-left', label: 'Цитат', html: '<blockquote style="margin:24px 0;padding:18px 24px;border-left:4px solid #9c4a31;background:#faf8f3;border-radius:0 10px 10px 0"><p style="margin:0;font-style:italic">„Мъдростта започва с учудването.“ — Сократ</p></blockquote>' },
+  { id: 'card', icon: 'fa-id-card', label: 'Карта', html: '<div style="padding:24px;background:#ffffff;border:1px solid #e4e1d6;border-radius:14px;margin:16px 0"><h3 style="margin:0 0 8px">Заглавие на карта</h3><p style="margin:0;color:#5c6158">Кратко описание или акцент.</p></div>' },
+  { id: 'dropdown', icon: 'fa-bars-staggered', label: 'Dropdown меню', html: '<details style="display:inline-block;position:relative;padding:10px 14px;border:1px solid #dce2de;border-radius:9px;background:#ffffff;margin:8px 0"><summary style="font-weight:600;cursor:pointer">Разгъни разделите</summary><ul style="padding-left:20px;margin:12px 0 0;line-height:1.9"><li><a href="#начало">Начало</a></li><li><a href="#още">Още информация</a></li></ul></details>' },
+  { id: 'accordion', icon: 'fa-square-caret-down', label: 'Акордеон', html: '<details style="padding:14px 18px;border:1px solid #e4e1d6;border-radius:10px;margin:12px 0;background:#ffffff"><summary style="font-weight:600;cursor:pointer">Разгъни въпроса</summary><p style="margin:10px 0 0;color:#5c6158">Тук се намира скритият отговор или пояснение.</p></details>' },
+  { id: 'code', icon: 'fa-code', label: 'Код', html: '<pre style="padding:16px;background:#1e1e1e;color:#d4d4d4;border-radius:10px;overflow:auto"><code>// Примерен код</code></pre>' },
   { id: 'divider', icon: 'fa-minus', label: 'Разделител', html: '<hr style="border:0;border-top:1px solid #d8dcd6;margin:32px auto;width:60%"/>' },
   { id: 'list', icon: 'fa-list-ul', label: 'Списък', html: '<ul style="padding-left:22px;line-height:1.8"><li>Първа философска теза</li><li>Втора философска теза</li><li>Трета философска теза</li></ul>' },
   { id: 'table', icon: 'fa-table', label: 'Таблица', html: '<table style="width:100%;border-collapse:collapse;margin:20px 0"><thead><tr><th style="border:1px solid #dce2de;padding:10px;background:#f4f6f4;text-align:left">Понятие</th><th style="border:1px solid #dce2de;padding:10px;background:#f4f6f4;text-align:left">Определение</th></tr></thead><tbody><tr><td style="border:1px solid #dce2de;padding:10px">Епистемология</td><td style="border:1px solid #dce2de;padding:10px">Теория на познанието</td></tr></tbody></table>' },
@@ -96,9 +104,11 @@ const SITE_THEME_PRESETS = [
   { id: 'nocturne', name: 'Тъмен кабинет', swatch: ['#171a1f', '#df9476', '#edf0f4'], font: 'Georgia, serif', bg: '#171a1f', text: '#edf0f4' },
 ];
 
-export default function StudioEditor({ value, onChange, sidebarContent }) {
+export default function StudioEditor({ value, onChange, sidebarContent, fonts }) {
   const hostRef = useRef(null);
   const editorRef = useRef(null);
+  const imageUploadRef = useRef(null);
+  const fileUploadRef = useRef(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const zoomRef = useRef(100);
@@ -113,6 +123,8 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
   const [showOutlines, setShowOutlines] = useState(true);
   const [activeTheme, setActiveTheme] = useState('classical');
   const [ctxMenu, setCtxMenu] = useState(null); // { x, y }
+  const [uploadState, setUploadState] = useState('');
+  const fontFamilies = fonts?.families?.length ? fonts.families : ['DM Sans', 'Cormorant Garamond', 'Manrope'];
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -188,13 +200,7 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
               {
                 property: 'font-family',
                 type: 'select',
-                options: [
-                  { id: 'Cormorant Garamond, Georgia, serif', label: 'Cormorant Garamond' },
-                  { id: 'Manrope, sans-serif', label: 'Manrope' },
-                  { id: 'DM Sans, sans-serif', label: 'DM Sans' },
-                  { id: 'Georgia, serif', label: 'Georgia' },
-                  { id: 'Arial, sans-serif', label: 'Arial' },
-                ],
+                options: [...fontFamilies.map((family) => ({ id: `'${family}', sans-serif`, label: family })), { id: 'Georgia, serif', label: 'Georgia' }, { id: 'Arial, sans-serif', label: 'Arial' }],
               },
               'font-size',
               'font-weight',
@@ -211,9 +217,7 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
         ],
       },
       canvas: {
-        styles: [
-          'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700&display=swap',
-        ],
+        styles: fontFamilies.map((family) => `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family).replace(/%20/g, '+')}:wght@400;500;600;700&display=swap`),
       },
       components: html,
       style: styleEl?.textContent || '',
@@ -310,6 +314,32 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
     }
     const added = ed.getWrapper().append(htmlSnippet);
     if (added?.[0]) ed.select(added[0]);
+  }
+
+  async function uploadAsset(file, kind) {
+    if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      setUploadState('Файлът е над ограничението от 10 MB.');
+      return;
+    }
+    setUploadState('Качване…');
+    try {
+      const body = new FormData();
+      body.append('file', file);
+      const saved = await api('/media', { method: 'POST', body });
+      const escapeAttr = (text) => String(text).replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
+      const url = escapeAttr(saved.url);
+      const name = escapeAttr(saved.name || file.name);
+      if (kind === 'image') {
+        insertHtml(`<figure style="margin:20px auto;text-align:center"><img src="${url}" alt="${name}" loading="lazy" style="display:block;width:100%;max-width:900px;height:auto;margin:0 auto;border-radius:12px"/><figcaption style="margin-top:8px;font-size:13px;color:#68736c">${name}</figcaption></figure>`);
+      } else {
+        insertHtml(`<p><a href="${url}" download="${name}" target="_blank" rel="noopener noreferrer">${name}</a></p>`);
+      }
+      setUploadState(`Добавен елемент: ${file.name}`);
+      window.setTimeout(() => setUploadState(''), 4000);
+    } catch (error) {
+      setUploadState(error.message || 'Качването не успя.');
+    }
   }
 
   function toggleOutlines() {
@@ -514,6 +544,17 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
             <div className="studio-panel-scroll">
               <div className={leftTab === 'insert' ? '' : 'studio-hidden'}>
                 <div className="studio-section-title">Бързи блокове (Gutenberg)</div>
+                <div className="studio-asset-actions">
+                  <button type="button" className="studio-asset-button" onClick={() => imageUploadRef.current?.click()} disabled={uploadState === 'Качване…'}>
+                    <i className="fa-solid fa-image" /><span><strong>Качи изображение</strong><small>PNG, JPG, GIF или WebP</small></span><i className="fa-solid fa-plus" />
+                  </button>
+                  <button type="button" className="studio-asset-button" onClick={() => fileUploadRef.current?.click()} disabled={uploadState === 'Качване…'}>
+                    <i className="fa-solid fa-paperclip" /><span><strong>Прикачи файл</strong><small>PDF, Office, текст или ZIP</small></span><i className="fa-solid fa-plus" />
+                  </button>
+                  <input ref={imageUploadRef} type="file" hidden accept=".png,.jpg,.jpeg,.gif,.webp" onChange={(e) => { uploadAsset(e.target.files?.[0], 'image'); e.target.value = ''; }} />
+                  <input ref={fileUploadRef} type="file" hidden accept=".pdf,.txt,.md,.csv,.docx,.xlsx,.pptx,.zip" onChange={(e) => { uploadAsset(e.target.files?.[0], 'file'); e.target.value = ''; }} />
+                  {uploadState && <div className={`studio-upload-status ${uploadState.startsWith('Качване') ? 'is-busy' : ''}`} role="status">{uploadState}</div>}
+                </div>
                 <div className="studio-quick-grid">
                   {QUICK_BLOCKS.map((b) => (
                     <button
@@ -592,17 +633,35 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
         {/* Center Figma Artboard Canvas */}
         <div
           className="studio-canvas-wrap"
+          onPointerDown={(e) => {
+            if (navTool !== 'hand' || e.button !== 0) return;
+            const canvas = editorRef.current?.Canvas;
+            if (!canvas) return;
+            e.preventDefault();
+            e.currentTarget.setPointerCapture?.(e.pointerId);
+            e.currentTarget.classList.add('is-panning');
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const origin = canvas.getCoords();
+            const onMove = (ev) => {
+              canvas.setCoords(origin.x + ev.clientX - startX, origin.y + ev.clientY - startY);
+            };
+            const onUp = () => {
+              window.removeEventListener('pointermove', onMove);
+              window.removeEventListener('pointerup', onUp);
+              window.removeEventListener('pointercancel', onUp);
+              e.currentTarget.classList.remove('is-panning');
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+            window.addEventListener('pointercancel', onUp);
+          }}
           onContextMenu={(e) => {
             e.preventDefault();
             setCtxMenu({ x: e.clientX, y: e.clientY });
           }}
         >
           <div ref={hostRef} className="studio-gjs-host" />
-          <div className="studio-floating-zoom" title="Мащаб на платното">
-            <button type="button" onClick={() => handleZoom(zoom - 10)}>−</button>
-            <button type="button" onClick={() => handleZoom(100)}>{zoom}%</button>
-            <button type="button" onClick={() => handleZoom(zoom + 10)}>+</button>
-          </div>
         </div>
 
         {/* Right Sidebar: Figma Design Inspector + WordPress Page Settings + Arrow Toggle */}
@@ -615,9 +674,7 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
           >
             <i className={`fa-solid fa-chevron-${rightOpen ? 'right' : 'left'}`} />
           </button>
-          {rightOpen && (
-            <>
-              <nav className="studio-tabs two-up">
+          <nav className={`studio-tabs two-up ${rightOpen ? '' : 'collapsed-tabs'}`}>
                 <button
                   type="button"
                   className={rightTab === 'design' ? 'active' : ''}
@@ -634,8 +691,10 @@ export default function StudioEditor({ value, onChange, sidebarContent }) {
                   <i className="fa-solid fa-file-lines" />
                   <span>Страница (WP)</span>
                 </button>
-              </nav>
+          </nav>
 
+          {rightOpen && (
+            <>
               <div className="studio-panel-scroll">
                 <div className={rightTab === 'design' ? '' : 'studio-hidden'}>
                   <div className="studio-gjs-selectors" />

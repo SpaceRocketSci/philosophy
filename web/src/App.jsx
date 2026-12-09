@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { firebaseAuth } from './firebase.js';
-import { API, api, day, defaultEditorConfig, initials, roles } from './api.js';
+import { api, day, defaultEditorConfig, initials, roles } from './api.js';
 import PageEditorModal from './components/PageEditorModal.jsx';
 import VsCodeIde from './components/VsCodeIde.jsx';
 
@@ -399,6 +399,9 @@ function SettingsPanel({ flash, canConfigure, config, onConfig }) {
 
 function MediaPanel({ flash }) {
   const [files, setFiles] = useState([]);
+  const [query, setQuery] = useState('');
+  const [uploading, setUploading] = useState(false);
+  const acceptedTypes = '.png,.jpg,.jpeg,.gif,.webp,.pdf,.txt,.md,.csv,.docx,.xlsx,.pptx,.zip';
 
   useEffect(() => {
     api('/media').then(setFiles).catch((e) => flash(e.message));
@@ -406,57 +409,215 @@ function MediaPanel({ flash }) {
 
   async function upload(e) {
     const file = e.target.files[0];
+    e.target.value = '';
     if (!file) return;
+    if (file.size > 10 * 1024 * 1024) {
+      flash('Файлът надвишава ограничението от 10 MB.');
+      return;
+    }
     const body = new FormData();
     body.append('file', file);
     try {
-      const response = await fetch(API + '/api/media', {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${await firebaseAuth.currentUser.getIdToken()}` },
-        body,
-      });
-      if (!response.ok) throw Error('Качването не успя.');
+      setUploading(true);
+      await api('/media', { method: 'POST', body });
       setFiles(await api('/media'));
-      flash('Файлът е качен.');
+      flash(`„${file.name}“ е качен успешно.`);
     } catch (err) {
       flash(err.message);
+    } finally {
+      setUploading(false);
     }
   }
+
+  const visibleFiles = files.filter((file) => file.name.toLowerCase().includes(query.trim().toLowerCase()));
+  const isImage = (name) => /\.(png|jpe?g|gif|webp)$/i.test(name);
+  const extension = (name) => name.split('.').pop()?.toUpperCase() || 'FILE';
+  const formatSize = (size) => size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / (1024 * 1024)).toFixed(1)} MB`;
 
   return (
     <>
       <Heading
         title="Медийна библиотека"
-        desc="Изображения и PDF файлове до 10 MB."
+        desc="Изображения, документи и архиви до 10 MB. Активни формати като SVG, HTML и изпълними файлове не се приемат."
         action={
-          <label className="btn btn-primary">
-            ↑ Качи файл
-            <input type="file" hidden accept="image/*,application/pdf" onChange={upload} />
+          <label className={`btn btn-primary ${uploading ? 'disabled' : ''}`}>
+            <i className={`fa-solid ${uploading ? 'fa-spinner fa-spin' : 'fa-upload'}`} /> {uploading ? 'Качва се…' : 'Качи файл'}
+            <input type="file" hidden accept={acceptedTypes} disabled={uploading} onChange={upload} />
           </label>
         }
       />
       <section className="panel">
-        {files.length ? (
+        <div className="media-toolbar">
+          <div><strong>{files.length}</strong> {files.length === 1 ? 'файл' : 'файла'}</div>
+          <label className="media-search"><i className="fa-solid fa-magnifying-glass" /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Търси по име…" /></label>
+        </div>
+        {visibleFiles.length ? (
           <div className="media-grid">
-            {files.map((f) => (
-              <div className="media-card" key={f.name}>
-                <div className="media-thumb">
-                  {/\.(png|jpe?g|gif|webp|svg)$/i.test(f.name) ? (
-                    <img src={f.url.startsWith('http') ? f.url : API + f.url} alt="" />
-                  ) : (
-                    'PDF'
-                  )}
+            {visibleFiles.map((f) => (
+              <article className="media-card" key={f.id || f.name}>
+                <a className="media-thumb" href={f.url} target="_blank" rel="noreferrer" aria-label={`Отвори ${f.name}`}>
+                  {isImage(f.name) ? <img src={f.url} alt={f.name} loading="lazy" /> : <><i className={`fa-solid ${extension(f.name) === 'PDF' ? 'fa-file-pdf' : extension(f.name) === 'ZIP' ? 'fa-file-zipper' : 'fa-file-lines'}`} /><span>{extension(f.name)}</span></>}
+                </a>
+                <div className="media-card-meta">
+                  <strong className="media-caption" title={f.name}>{f.name}</strong>
+                  <small>{formatSize(f.size || 0)}</small>
                 </div>
-                <div className="media-caption">{f.name}</div>
-              </div>
+                <a className="media-open-link" href={f.url} download={f.name}><i className="fa-solid fa-download" /> Изтегли</a>
+              </article>
             ))}
           </div>
+        ) : files.length ? (
+          <Empty title="Няма намерени файлове" text="Променете търсенето или изчистете полето." />
         ) : (
-          <Empty title="Няма качени файлове" text="Качете изображения или PDF документи, за да ги използвате в страниците." />
+          <Empty title="Няма качени файлове" text="Добавете изображения, документи или архиви. После ги намирате и вмъквате от панела „Елементи“ в редактора." />
         )}
       </section>
     </>
   );
+}
+
+const DEFAULT_SITE_FONTS = { families: ['DM Sans', 'Cormorant Garamond', 'Manrope'], body: 'DM Sans', heading: 'Cormorant Garamond' };
+
+function FontsPanel({ flash }) {
+  const [config, setConfig] = useState(DEFAULT_SITE_FONTS);
+  const [newFamily, setNewFamily] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => { api('/fonts').then(setConfig).catch((error) => flash(error.message)); }, []);
+
+  function addFont(event) {
+    event.preventDefault();
+    const family = newFamily.trim();
+    if (!family || config.families.includes(family)) return;
+    const families = [...config.families, family].slice(0, 20);
+    setConfig({ ...config, families, body: config.body || family, heading: config.heading || family });
+    setNewFamily('');
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    try {
+      setSaving(true);
+      const saved = await api('/fonts', { method: 'PUT', body: config });
+      setConfig(saved);
+      flash('Библиотеката с шрифтове е запазена и публикувана.');
+    } catch (error) { flash(error.message); }
+    finally { setSaving(false); }
+  }
+
+  return <>
+    <Heading title="Шрифтове" desc="Обща библиотека за сайта. Всички CMS потребители могат да добавят шрифтове и да задават основния и заглавния шрифт." />
+    <form className="panel font-manager" onSubmit={save}>
+      <div className="font-defaults">
+        <div className="field"><label>Основен шрифт</label><select value={config.body} onChange={(e) => setConfig({ ...config, body: e.target.value })}>{config.families.map((font) => <option key={font}>{font}</option>)}</select></div>
+        <div className="field"><label>Шрифт за заглавия</label><select value={config.heading} onChange={(e) => setConfig({ ...config, heading: e.target.value })}>{config.families.map((font) => <option key={font}>{font}</option>)}</select></div>
+      </div>
+      <div className="font-family-list">
+        {config.families.map((font) => <div className="font-family-row" key={font}>
+          <span><strong>{font}</strong><small style={{ fontFamily: `'${font}', sans-serif` }}>Философия · Мъдростта започва с учудването.</small></span>
+          <button type="button" className="btn btn-light btn-small" aria-label={`Премахни ${font}`} disabled={config.families.length <= 1} onClick={() => {
+            const families = config.families.filter((item) => item !== font);
+            setConfig({ ...config, families, body: config.body === font ? families[0] : config.body, heading: config.heading === font ? families[0] : config.heading });
+          }}><i className="fa-solid fa-trash" /></button>
+        </div>)}
+      </div>
+      <div className="font-add-row">
+        <input value={newFamily} onChange={(e) => setNewFamily(e.target.value)} placeholder="Например: Lora" aria-label="Име на Google Font" />
+        <button type="button" className="btn btn-light" onClick={addFont}><i className="fa-solid fa-plus" /> Добави шрифт</button>
+      </div>
+      <p className="font-help">Използват се Google Fonts. Името трябва да съвпада с наличен шрифт; на публичния сайт се зареждат само избраните тук семейства.</p>
+      <button className="btn btn-primary" disabled={saving}>{saving ? 'Запазване…' : 'Запази шрифтовете'}</button>
+    </form>
+  </>;
+}
+
+const DEFAULT_SITE_CONFIG = { headerTagline: '', footerText: '', searchEnabled: true, searchPlaceholder: 'Търси в сайта…', menu: [] };
+
+function SiteStructurePanel({ flash, pages }) {
+  const [config, setConfig] = useState(DEFAULT_SITE_CONFIG);
+  const [saving, setSaving] = useState(false);
+  const pageOptions = pages.filter((page) => page.status === 'published');
+  const groups = config.menu.filter((item) => item.kind === 'group');
+
+  useEffect(() => { api('/site-config').then(setConfig).catch((error) => flash(error.message)); }, []);
+
+  function updateMenu(id, patch) {
+    setConfig((current) => ({ ...current, menu: current.menu.map((item) => item.id === id ? { ...item, ...patch } : item) }));
+  }
+
+  function addMenuItem(kind) {
+    const id = `menu-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    setConfig((current) => ({ ...current, menu: [...current.menu, { id, kind, label: kind === 'group' ? 'Ново меню' : 'Нова връзка', href: kind === 'link' && pageOptions[0] ? `#${pageOptions[0].slug}` : '', parentId: null }] }));
+  }
+
+  function moveItem(index, direction) {
+    setConfig((current) => {
+      const menu = [...current.menu];
+      const target = index + direction;
+      if (target < 0 || target >= menu.length) return current;
+      [menu[index], menu[target]] = [menu[target], menu[index]];
+      return { ...current, menu };
+    });
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    try {
+      setSaving(true);
+      const saved = await api('/site-config', { method: 'PUT', body: config });
+      setConfig(saved);
+      flash('Общата структура е публикувана за всички страници.');
+    } catch (error) { flash(error.message); }
+    finally { setSaving(false); }
+  }
+
+  return <>
+    <Heading title="Структура на сайта" desc="Header, менюта, търсачка и footer се споделят автоматично от всички публикувани страници." />
+    <form className="panel site-structure-form" onSubmit={save}>
+      <section className="structure-section">
+        <div className="structure-heading"><i className="fa-solid fa-heading" /><div><h3>Header</h3><p>Общо подзаглавие до името на сайта.</p></div></div>
+        <div className="field"><label>Кратък текст в header</label><input maxLength={120} value={config.headerTagline} onChange={(e) => setConfig({ ...config, headerTagline: e.target.value })} placeholder="Например: Идеи за смисъла на живота" /></div>
+      </section>
+      <section className="structure-section">
+        <div className="structure-heading"><i className="fa-solid fa-bars" /><div><h3>Навигационно меню</h3><p>Подреждай връзки и създавай dropdown менюта. Менюто се използва на всяка страница.</p></div></div>
+        <div className="managed-menu-list">
+          {config.menu.map((item, index) => <div className={`managed-menu-item ${item.parentId ? 'child' : ''}`} key={item.id}>
+            <div className="managed-menu-symbol"><i className={`fa-solid ${item.kind === 'group' ? 'fa-folder-tree' : 'fa-link'}`} /></div>
+            <div className="managed-menu-fields">
+              <input aria-label="Текст на менюто" value={item.label} maxLength={80} onChange={(e) => updateMenu(item.id, { label: e.target.value })} placeholder="Надпис" />
+              {item.kind === 'group' ? <small>Dropdown родител</small> : <>
+                <select aria-label="Страница в менюто" value={item.href.startsWith('#') ? item.href : '__external'} onChange={(e) => updateMenu(item.id, { href: e.target.value === '__external' ? 'https://' : e.target.value })}>
+                  <optgroup label="Публикувани страници">{pageOptions.map((page) => <option key={page.slug} value={`#${page.slug}`}>{page.title}</option>)}</optgroup>
+                  <option value="__external">Външен HTTPS адрес</option>
+                </select>
+                {!item.href.startsWith('#') && <input aria-label="HTTPS адрес" type="url" value={item.href} onChange={(e) => updateMenu(item.id, { href: e.target.value })} placeholder="https://example.com" />}
+                <select aria-label="Dropdown родител" value={item.parentId || ''} onChange={(e) => updateMenu(item.id, { parentId: e.target.value || null })}>
+                  <option value="">Основно ниво</option>{groups.map((group) => <option key={group.id} value={group.id}>В dropdown: {group.label}</option>)}
+                </select>
+              </>}
+            </div>
+            <div className="managed-menu-actions">
+              <button type="button" title="Нагоре" disabled={index === 0} onClick={() => moveItem(index, -1)}><i className="fa-solid fa-chevron-up" /></button>
+              <button type="button" title="Надолу" disabled={index === config.menu.length - 1} onClick={() => moveItem(index, 1)}><i className="fa-solid fa-chevron-down" /></button>
+              <button type="button" title="Изтрий" onClick={() => setConfig({ ...config, menu: config.menu.filter((entry) => entry.id !== item.id && entry.parentId !== item.id) })}><i className="fa-solid fa-trash" /></button>
+            </div>
+          </div>)}
+          {!config.menu.length && <div className="structure-empty">Менюто показва всички публикувани страници по подразбиране. Добави елементи, за да го персонализираш.</div>}
+        </div>
+        <div className="structure-add-actions"><button type="button" className="btn btn-light btn-small" onClick={() => addMenuItem('link')}><i className="fa-solid fa-link" /> Добави връзка</button><button type="button" className="btn btn-light btn-small" onClick={() => addMenuItem('group')}><i className="fa-solid fa-folder-plus" /> Добави dropdown</button></div>
+      </section>
+      <section className="structure-section">
+        <div className="structure-heading"><i className="fa-solid fa-magnifying-glass" /><div><h3>Търсене в сайта</h3><p>Търси по заглавие, резюме и текст във всички публикувани страници.</p></div></div>
+        <label className="structure-switch"><input type="checkbox" checked={config.searchEnabled} onChange={(e) => setConfig({ ...config, searchEnabled: e.target.checked })} /><span>Покажи търсачка в header</span></label>
+        <div className="field"><label>Подсказка в полето</label><input maxLength={80} value={config.searchPlaceholder} onChange={(e) => setConfig({ ...config, searchPlaceholder: e.target.value })} /></div>
+      </section>
+      <section className="structure-section">
+        <div className="structure-heading"><i className="fa-solid fa-shoe-prints" /><div><h3>Footer</h3><p>Общ текст във footer-а на всички страници.</p></div></div>
+        <div className="field"><label>Текст на footer</label><textarea rows={3} maxLength={500} value={config.footerText} onChange={(e) => setConfig({ ...config, footerText: e.target.value })} placeholder="Кратко описание или информация за сайта" /></div>
+      </section>
+      <button className="btn btn-primary" disabled={saving}>{saving ? 'Публикуване…' : <><i className="fa-solid fa-cloud-arrow-up" /> Запази и публикувай структурата</>}</button>
+    </form>
+  </>;
 }
 
 export default function App() {
@@ -676,8 +837,10 @@ export default function App() {
     ['review', 'fa-check-double', 'За одобрение'],
     ['chat', 'fa-comments', 'Общ чат'],
     ['media', 'fa-images', 'Медийна библиотека'],
+    ['fonts', 'fa-font', 'Шрифтове'],
     ...(isAdmin
       ? [
+          ['structure', 'fa-diagram-project', 'Структура на сайта'],
           ['themes', 'fa-palette', 'Теми'],
           ['templates', 'fa-layer-group', 'Шаблони'],
           ['users', 'fa-users', 'Потребители'],
@@ -989,6 +1152,8 @@ export default function App() {
           )}
 
           {view === 'media' && <MediaPanel flash={flash} />}
+          {view === 'fonts' && <FontsPanel flash={flash} />}
+          {view === 'structure' && isAdmin && <SiteStructurePanel flash={flash} pages={pages} />}
           {view === 'themes' && (
             <EntityPanel
               type="themes"

@@ -37,6 +37,8 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
   );
   const [saving, setSaving] = useState(false);
   const [theme, setTheme] = useState(() => localStorage.getItem('cms-editor-theme') || 'light');
+  const [fontConfig, setFontConfig] = useState({ families: ['DM Sans', 'Cormorant Garamond', 'Manrope'], body: 'DM Sans', heading: 'Cormorant Garamond' });
+  const [fontsLoaded, setFontsLoaded] = useState(false);
 
   const draftRef = useRef(draft);
   const dirtyRef = useRef(Boolean(initial.title && !initial._synced));
@@ -102,6 +104,10 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
         setSaveState('Възстановена чернова от сървъра');
       })
       .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    api('/fonts').then(setFontConfig).catch(() => {}).finally(() => setFontsLoaded(true));
   }, []);
 
   useEffect(() => {
@@ -301,11 +307,12 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
       {/* Workspace Body */}
       <div className="cms-studio-body">
         {mode === 'wysiwyg' && (
-          <StudioEditor
+          fontsLoaded ? <StudioEditor
             value={draft.content}
             onChange={(content) => updateDraft({ content })}
             sidebarContent={pageSettingsSidebar}
-          />
+            fonts={fontConfig}
+          /> : <div className="studio-loading"><i className="fa-solid fa-spinner fa-spin" /> Зареждам шрифтовете…</div>
         )}
 
         {mode === 'ide' && (

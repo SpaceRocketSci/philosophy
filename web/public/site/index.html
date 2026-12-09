@@ -9,7 +9,6 @@
     <link rel="stylesheet" href="site.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   </head>
   <body>
     <div id="read-progress" aria-hidden="true"></div>
@@ -17,14 +16,19 @@
       <div class="site-header-inner">
         <a class="site-brand" href="./">
           <span class="brand-glyph" aria-hidden="true">φ</span>
-          <span class="brand-text">Философия</span>
+          <span class="site-brand-copy"><span class="brand-text">Философия</span><small id="site-tagline"></small></span>
         </a>
         <div class="site-header-actions">
           <nav id="site-nav" aria-label="Публикувани страници"></nav>
+          <button id="site-search-toggle" class="theme-toggle site-search-toggle" type="button" aria-label="Търси в сайта" title="Търси"><span aria-hidden="true">⌕</span></button>
           <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Включи тъмна тема" title="Смени темата">
             <span aria-hidden="true">☾</span>
           </button>
         </div>
+        <section id="site-search-panel" class="site-search-panel" hidden>
+          <form id="site-search-form" role="search"><input id="site-search-input" type="search" placeholder="Търси в сайта…" aria-label="Търси в сайта"><button class="site-search-submit" type="submit" aria-label="Търси">⌕</button></form>
+          <div id="site-search-results" aria-live="polite"></div>
+        </section>
       </div>
     </header>
 
