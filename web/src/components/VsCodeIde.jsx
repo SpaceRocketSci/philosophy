@@ -100,7 +100,6 @@ export default function VsCodeIde({
   const [searchQuery, setSearchQuery] = useState('');
   const [cursor, setCursor] = useState({ ln: 1, col: 1 });
   const [vimMode, setVimMode] = useState(() => localStorage.getItem('philosophy-ide-vim') === 'true');
-  const monacoEditorRef = useRef(null);
   const vimStatusRef = useRef(null);
   const vimBindingRef = useRef(null);
   useEffect(() => () => vimBindingRef.current?.dispose(), []);
