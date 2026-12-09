@@ -113,6 +113,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
   onChangeRef.current = onChange;
   const zoomRef = useRef(100);
   const nudgeRef = useRef(new Map());
+  const guidesEnabledRef = useRef(true);
 
   const [leftTab, setLeftTab] = useState('insert'); // insert | layouts | layers | themes
   const [rightTab, setRightTab] = useState('design'); // design | page
@@ -122,6 +123,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
   const [device, setDevice] = useState('Desktop');
   const [zoom, setZoom] = useState(100);
   const [showOutlines, setShowOutlines] = useState(true);
+  const [showGuides, setShowGuides] = useState(true);
   const [activeTheme, setActiveTheme] = useState('classical');
   const [ctxMenu, setCtxMenu] = useState(null); // { x, y }
   const [uploadState, setUploadState] = useState('');
@@ -243,7 +245,51 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
       const frameDoc = frameEl?.contentDocument;
       if (!frameDoc) return;
 
+      let guideLayer = frameDoc.querySelector('.cms-smart-guides');
+      if (!guideLayer) {
+        guideLayer = frameDoc.createElement('div');
+        guideLayer.className = 'cms-smart-guides';
+        guideLayer.style.cssText = 'position:fixed;inset:0;z-index:2147483000;pointer-events:none;overflow:hidden';
+        frameDoc.body.append(guideLayer);
+      }
+      let guideFrame = 0;
+      const updateGuides = () => {
+        cancelAnimationFrame(guideFrame);
+        guideFrame = requestAnimationFrame(() => {
+          guideLayer.replaceChildren();
+          const selected = guidesEnabledRef.current && ed.getSelected();
+          const selectedEl = selected && !selected.is('wrapper') ? selected.getEl() : null;
+          if (!selectedEl?.isConnected) return;
+          const target = selectedEl.getBoundingClientRect();
+          const parent = selectedEl.parentElement;
+          const siblings = [...(parent?.children || [])].filter(el => el !== selectedEl && !el.classList.contains('cms-smart-guides'));
+          const xValues = [target.left, target.right, target.left + target.width / 2];
+          const yValues = [target.top, target.bottom, target.top + target.height / 2];
+          const xMatches = new Set(), yMatches = new Set();
+          siblings.forEach(el => {
+            const rect = el.getBoundingClientRect();
+            if (!rect.width && !rect.height) return;
+            const xs = [rect.left, rect.right, rect.left + rect.width / 2];
+            const ys = [rect.top, rect.bottom, rect.top + rect.height / 2];
+            xValues.forEach((value, i) => xs.forEach((candidate, j) => { if (Math.abs(value - candidate) < 5) xMatches.add((value + candidate) / 2); }));
+            yValues.forEach(value => ys.forEach(candidate => { if (Math.abs(value - candidate) < 5) yMatches.add((value + candidate) / 2); }));
+          });
+          xMatches.forEach(x => { const line = frameDoc.createElement('i'); line.className = 'cms-smart-guide-x'; line.style.cssText = `position:fixed;left:${x}px;top:0;bottom:0;width:1px;background:#19b5c5;box-shadow:0 0 2px #19b5c5`; guideLayer.append(line); });
+          yMatches.forEach(y => { const line = frameDoc.createElement('i'); line.className = 'cms-smart-guide-y'; line.style.cssText = `position:fixed;top:${y}px;left:0;right:0;height:1px;background:#19b5c5;box-shadow:0 0 2px #19b5c5`; guideLayer.append(line); });
+        });
+      };
+      ed.on('component:selected', updateGuides);
+      ed.on('component:deselected', updateGuides);
+      ed.on('component:update', updateGuides);
+      frameDoc.addEventListener('pointermove', updateGuides, { passive: true });
+      frameDoc.addEventListener('pointerup', updateGuides, { passive: true });
+
       frameDoc.addEventListener('keydown', (event) => {
+        if ((event.ctrlKey || event.metaKey) && ['+', '=', '-', '_'].includes(event.key)) {
+          event.preventDefault();
+          handleZoom(zoomRef.current + (event.key === '-' || event.key === '_' ? -10 : 10));
+          return;
+        }
         if (!event.key.startsWith('Arrow') || event.target.isContentEditable) return;
         const selected = ed.getSelected();
         if (selected && !selected.is('wrapper') && !event.shiftKey) {
@@ -440,6 +486,12 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
 
   useEffect(() => {
     const onKeyDown = (event) => {
+      if ((event.ctrlKey || event.metaKey) && ['+', '=', '-', '_'].includes(event.key)) {
+        if (event.target.closest('input,textarea,select')) return;
+        event.preventDefault();
+        handleZoom(zoomRef.current + (event.key === '-' || event.key === '_' ? -10 : 10));
+        return;
+      }
       if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
       if (event.target.closest('input,textarea,select,[contenteditable="true"]')) return;
       const selected = editorRef.current?.getSelected();
@@ -512,6 +564,9 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
           >
             <i className="fa-solid fa-vector-square" />
           </button>
+          <button type="button" className={`studio-icon-btn ${showGuides ? 'active' : ''}`} title="Динамични водачи за подравняване" aria-pressed={showGuides} onClick={() => { guidesEnabledRef.current = !showGuides; setShowGuides(!showGuides); }}>
+            <i className="fa-solid fa-ruler-combined" />
+          </button>
           <button
             type="button"
             className="studio-icon-btn"
@@ -550,7 +605,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
         <div className="studio-tool-group">
           <div className="studio-zoom-bar" title="Мащаб на платното">
             <button type="button" onClick={() => handleZoom(zoom - 10)}>−</button>
-            <button type="button" onClick={() => handleZoom(100)}>{zoom}%</button>
+            <button type="button" title="Мащаб · Ctrl + / Ctrl -" onClick={() => handleZoom(100)}>{zoom}%</button>
             <button type="button" onClick={() => handleZoom(zoom + 10)}>+</button>
           </div>
           <button
