@@ -531,7 +531,7 @@ function FontsPanel({ flash }) {
   </>;
 }
 
-const DEFAULT_SITE_CONFIG = { headerTagline: '', footerText: '', searchEnabled: true, searchPlaceholder: 'Търси в сайта…', themeSwitcher: true, defaultTheme: 'system', menu: [] };
+const DEFAULT_SITE_CONFIG = { headerTagline: '', footerText: '', searchEnabled: true, searchPlaceholder: 'Търси в сайта…', themeSwitcher: true, defaultTheme: 'system', siteBackgroundLight: '#faf8f3', siteBackgroundDark: '#121519', menu: [] };
 
 function SiteStructurePanel({ flash, pages }) {
   const [config, setConfig] = useState(DEFAULT_SITE_CONFIG);
@@ -539,7 +539,7 @@ function SiteStructurePanel({ flash, pages }) {
   const pageOptions = pages.filter((page) => page.status === 'published');
   const groups = config.menu.filter((item) => item.kind === 'group');
 
-  useEffect(() => { api('/site-config').then((value) => setConfig({ ...DEFAULT_SITE_CONFIG, ...value })).catch((error) => flash(error.message)); }, []);
+  useEffect(() => { api('/site-config').then((value) => setConfig({ ...DEFAULT_SITE_CONFIG, ...value, siteBackgroundLight: value.siteBackgroundLight || DEFAULT_SITE_CONFIG.siteBackgroundLight, siteBackgroundDark: value.siteBackgroundDark || DEFAULT_SITE_CONFIG.siteBackgroundDark })).catch((error) => flash(error.message)); }, []);
 
   function updateMenu(id, patch) {
     setConfig((current) => ({ ...current, menu: current.menu.map((item) => item.id === id ? { ...item, ...patch } : item) }));
@@ -610,6 +610,10 @@ function SiteStructurePanel({ flash, pages }) {
         <div className="structure-heading"><i className="fa-solid fa-circle-half-stroke" /><div><h3>Светла и тъмна тема</h3><p>Една обща настройка за превюто в WYSIWYG и IDE и за всички публикувани страници.</p></div></div>
         <label className="structure-switch"><input type="checkbox" checked={config.themeSwitcher} onChange={(e) => setConfig({ ...config, themeSwitcher: e.target.checked })} /><span>Позволи на посетителите да сменят темата</span></label>
         <div className="field"><label>Начална тема на сайта</label><select value={config.defaultTheme} onChange={(e) => setConfig({ ...config, defaultTheme: e.target.value })}><option value="system">Според устройството</option><option value="light">Светла</option><option value="dark">Тъмна</option></select></div>
+        <div className="site-background-colors">
+          <label><span>Фон · светла тема</span><input type="color" value={config.siteBackgroundLight} onChange={(e) => setConfig({ ...config, siteBackgroundLight: e.target.value })} /></label>
+          <label><span>Фон · тъмна тема</span><input type="color" value={config.siteBackgroundDark} onChange={(e) => setConfig({ ...config, siteBackgroundDark: e.target.value })} /></label>
+        </div>
       </section>
       <section className="structure-section">
         <div className="structure-heading"><i className="fa-solid fa-magnifying-glass" /><div><h3>Търсене в сайта</h3><p>Търси по заглавие, резюме и текст във всички публикувани страници.</p></div></div>

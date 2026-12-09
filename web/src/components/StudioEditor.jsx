@@ -105,7 +105,16 @@ const SITE_THEME_PRESETS = [
   { id: 'nocturne', name: 'Тъмен кабинет', swatch: ['#171a1f', '#df9476', '#edf0f4'], font: 'Georgia, serif', bg: '#171a1f', text: '#edf0f4' },
 ];
 
-export default function StudioEditor({ value, onChange, sidebarContent, fonts, siteTheme = 'light', onSiteThemeChange }) {
+function colorToHex(value, fallback = '#ffffff') {
+  const color = String(value || '').trim();
+  if (/^rgba\([^)]*,\s*0(?:\.0+)?\)$/i.test(color)) return fallback;
+  if (/^#[0-9a-f]{6}$/i.test(color)) return color;
+  if (/^#[0-9a-f]{3}$/i.test(color)) return `#${color[1]}${color[1]}${color[2]}${color[2]}${color[3]}${color[3]}`;
+  const rgb = color.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+  return rgb ? `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')}` : fallback;
+}
+
+export default function StudioEditor({ value, onChange, sidebarContent, fonts, siteTheme = 'light', onSiteThemeChange, siteBackground = { light: '#faf8f3', dark: '#121519' }, onSiteBackgroundChange, onSaveSiteBackground, canChangeSiteBackground = true }) {
   const hostRef = useRef(null);
   const editorRef = useRef(null);
   const imageUploadRef = useRef(null);
@@ -117,6 +126,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
   const guidesEnabledRef = useRef(true);
   const siteThemeRef = useRef(siteTheme);
   siteThemeRef.current = siteTheme;
+  const siteBackgroundRef = useRef(siteBackground);
+  siteBackgroundRef.current = siteBackground;
   const componentClipboardRef = useRef({ items: [], parent: null, index: null });
   const clipboardHistoryRef = useRef([]);
 
@@ -131,6 +142,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
   const [showGuides, setShowGuides] = useState(true);
   const [activeTheme, setActiveTheme] = useState('classical');
   const [ctxMenu, setCtxMenu] = useState(null); // { x, y }
+  const [elementBackground, setElementBackground] = useState('#ffffff');
+  const [siteBackgroundStatus, setSiteBackgroundStatus] = useState('');
   const [clipboardHistoryOpen, setClipboardHistoryOpen] = useState(false);
   const [clipboardHistory, setClipboardHistory] = useState([]);
   const [uploadState, setUploadState] = useState('');
@@ -280,6 +293,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
         frameDoc.head.append(themeStyle);
       }
       themeStyle.textContent = SITE_THEME_PREVIEW_CSS;
+      const canvasBackground = siteBackgroundRef.current?.[siteThemeRef.current];
+      if (/^#[0-9a-f]{6}$/i.test(canvasBackground || '')) frameDoc.documentElement.style.setProperty('--paper', canvasBackground);
       let guideFrame = 0;
       const updateGuides = () => {
         cancelAnimationFrame(guideFrame);
@@ -422,9 +437,27 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
 
       frameDoc.addEventListener('contextmenu', (e) => {
         e.preventDefault();
+        e.stopPropagation();
+        let clicked = null;
+        const findClicked = (models) => models.forEach((component) => {
+          const element = component.getEl();
+          if (element && (element === e.target || element.contains(e.target))) {
+            clicked = component;
+            findClicked(component.components()?.models || []);
+          }
+        });
+        findClicked(ed.getWrapper()?.components()?.models || []);
+        const selected = ed.getSelectedAll?.() || [ed.getSelected()].filter(Boolean);
+        if (clicked && !selected.includes(clicked)) ed.select(clicked);
+        const target = clicked || ed.getSelected();
+        if (target && !target.is('wrapper')) {
+          const declared = target.getStyle()?.['background-color'];
+          setElementBackground(colorToHex(declared || frameDoc.defaultView.getComputedStyle(target.getEl()).backgroundColor));
+        }
         const rect = frameEl.getBoundingClientRect();
-        setCtxMenu({ x: rect.left + e.clientX, y: rect.top + e.clientY });
-      });
+        setSiteBackgroundStatus('');
+        setCtxMenu({ x: Math.max(8, Math.min(rect.left + e.clientX, window.innerWidth - 300)), y: Math.max(8, Math.min(rect.top + e.clientY, window.innerHeight - 640)) });
+      }, true);
       frameDoc.addEventListener('click', () => setCtxMenu(null));
 
       // Touchpad pinch-to-zoom (Ctrl + wheel)
@@ -481,8 +514,12 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
 
   useEffect(() => {
     const frameDoc = editorRef.current?.Canvas.getFrameEl()?.contentDocument;
-    if (frameDoc) frameDoc.documentElement.dataset.theme = siteTheme;
-  }, [siteTheme]);
+    if (frameDoc) {
+      frameDoc.documentElement.dataset.theme = siteTheme;
+      const canvasBackground = siteBackground?.[siteTheme];
+      if (/^#[0-9a-f]{6}$/i.test(canvasBackground || '')) frameDoc.documentElement.style.setProperty('--paper', canvasBackground);
+    }
+  }, [siteTheme, siteBackground?.light, siteBackground?.dark]);
 
   function insertHtml(htmlSnippet) {
     const ed = editorRef.current;
@@ -557,34 +594,64 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
 
   function duplicateSelected() {
     const ed = editorRef.current;
-    const sel = ed?.getSelected();
-    if (!sel || sel.is('wrapper')) return;
-    const parent = sel.parent();
-    const idx = parent?.components().indexOf(sel) ?? -1;
-    if (parent && idx >= 0) {
-      const clone = sel.clone();
-      parent.components().add(clone, { at: idx + 1 });
-      ed.select(clone);
-    }
+    const selected = (ed?.getSelectedAll?.() || [ed?.getSelected()].filter(Boolean)).filter((component) => component && !component.is('wrapper'));
+    const clones = [];
+    selected.map((component) => ({ component, parent: component.parent(), index: component.parent()?.components().indexOf(component) ?? -1 }))
+      .filter((entry) => entry.parent && entry.index >= 0)
+      .sort((a, b) => a.parent === b.parent ? b.index - a.index : 0)
+      .forEach(({ component, parent, index }) => clones.push(parent.components().add(component.clone(), { at: index + 1 })));
+    const flatClones = clones.flat().filter(Boolean);
+    if (flatClones.length) { ed.select(flatClones[0]); if (flatClones.length > 1) ed.selectAdd(flatClones.slice(1)); }
   }
 
   function moveSelected(delta) {
     const ed = editorRef.current;
-    const sel = ed?.getSelected();
-    if (!sel || sel.is('wrapper')) return;
-    const parent = sel.parent();
-    const idx = parent?.components().indexOf(sel) ?? -1;
-    const targetIdx = idx + delta;
-    if (parent && idx >= 0 && targetIdx >= 0 && targetIdx < parent.components().length) {
-      sel.move(parent, { at: targetIdx });
-      ed.select(sel);
-    }
+    const selected = (ed?.getSelectedAll?.() || [ed?.getSelected()].filter(Boolean)).filter((component) => component && !component.is('wrapper'));
+    const ordered = selected.map((component) => ({ component, parent: component.parent(), index: component.parent()?.components().indexOf(component) ?? -1 }))
+      .filter((entry) => entry.parent && entry.index >= 0)
+      .sort((a, b) => a.parent === b.parent ? (delta < 0 ? a.index - b.index : b.index - a.index) : 0);
+    ordered.forEach(({ component, parent, index }) => {
+      const targetIdx = index + delta;
+      if (targetIdx >= 0 && targetIdx < parent.components().length) component.move(parent, { at: targetIdx });
+    });
+    if (selected.length) { ed.select(selected[0]); if (selected.length > 1) ed.selectAdd(selected.slice(1)); }
   }
 
   function deleteSelected() {
     const ed = editorRef.current;
     const selected = ed?.getSelectedAll?.() || [ed?.getSelected()].filter(Boolean);
     selected.filter((component) => component && !component.is('wrapper')).forEach((component) => component.remove());
+  }
+
+  function copySelectedComponents(cut = false) {
+    const ed = editorRef.current;
+    const selected = (ed?.getSelectedAll?.() || [ed?.getSelected()].filter(Boolean)).filter((component) => component && !component.is('wrapper'));
+    if (!selected.length) return false;
+    const parent = selected[0].parent();
+    const sameParent = selected.every((component) => component.parent() === parent);
+    const index = sameParent ? Math.min(...selected.map((component) => parent.components().indexOf(component))) : null;
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const entry = {
+      id,
+      items: selected.map((component) => component.clone()),
+      parent: sameParent ? parent : null,
+      index,
+      label: selected.length > 1 ? `${selected.length} елемента` : (selected[0].getName?.() || selected[0].get('tagName') || 'Елемент'),
+      preview: selected.map((component) => (component.getEl()?.textContent || '').trim()).filter(Boolean).join(' · ').slice(0, 100),
+      kind: cut ? 'Изрязано' : 'Копирано',
+    };
+    clipboardHistoryRef.current = [entry, ...clipboardHistoryRef.current].slice(0, 20);
+    setClipboardHistory(clipboardHistoryRef.current.map(({ id: entryId, label, preview, kind }) => ({ id: entryId, label, preview, kind })));
+    componentClipboardRef.current = entry;
+    if (cut) selected.forEach((component) => component.remove());
+    return true;
+  }
+
+  function applyElementBackground(color) {
+    const ed = editorRef.current;
+    const selected = (ed?.getSelectedAll?.() || [ed?.getSelected()].filter(Boolean)).filter((component) => component && !component.is('wrapper'));
+    selected.forEach((component) => component.addStyle({ 'background-color': color }));
+    setElementBackground(colorToHex(color));
   }
 
   function handleComponentClipboardShortcut(event) {
@@ -604,24 +671,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
       const selected = (ed.getSelectedAll?.() || [ed.getSelected()].filter(Boolean)).filter((component) => component && !component.is('wrapper'));
       if (!selected.length) return false;
       event.preventDefault();
-      const parent = selected[0].parent();
-      const sameParent = selected.every((component) => component.parent() === parent);
-      const index = sameParent ? Math.min(...selected.map((component) => parent.components().indexOf(component))) : null;
-      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const items = selected.map((component) => component.clone());
-      const entry = {
-        id,
-        items,
-        parent: sameParent ? parent : null,
-        index,
-        label: selected.length > 1 ? `${selected.length} елемента` : (selected[0].getName?.() || selected[0].get('tagName') || 'Елемент'),
-        preview: selected.map((component) => (component.getEl()?.textContent || '').trim()).filter(Boolean).join(' · ').slice(0, 100),
-        kind: key === 'x' ? 'Изрязано' : 'Копирано',
-      };
-      clipboardHistoryRef.current = [entry, ...clipboardHistoryRef.current].slice(0, 20);
-      setClipboardHistory(clipboardHistoryRef.current.map(({ id: entryId, label, preview, kind }) => ({ id: entryId, label, preview, kind })));
-      componentClipboardRef.current = entry;
-      if (key === 'x') selected.forEach((component) => component.remove());
+      copySelectedComponents(key === 'x');
       return true;
     }
     if (key === 'v' && componentClipboardRef.current.items?.length) {
@@ -642,6 +692,17 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
     if (added.length) ed.select(added[0]);
     componentClipboardRef.current = entry;
     setClipboardHistoryOpen(false);
+  }
+
+  async function saveSiteBackground() {
+    if (!onSaveSiteBackground) return;
+    try {
+      setSiteBackgroundStatus('Публикуване…');
+      await onSaveSiteBackground(siteBackground);
+      setSiteBackgroundStatus('Фонът е публикуван.');
+    } catch (error) {
+      setSiteBackgroundStatus(error.message || 'Фонът не беше запазен.');
+    }
   }
 
   function panCanvas(dx, dy) {
@@ -697,6 +758,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [navTool]);
+
+  const hasSelectedCanvasElement = (editorRef.current?.getSelectedAll?.() || [editorRef.current?.getSelected()].filter(Boolean)).some((component) => component && !component.is('wrapper'));
 
   return (
     <div className="studio-shell" onClick={() => { if (ctxMenu) setCtxMenu(null); if (clipboardHistoryOpen) setClipboardHistoryOpen(false); }}>
@@ -1045,57 +1108,31 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
           style={{ top: ctxMenu.y, left: ctxMenu.x }}
           onClick={(e) => e.stopPropagation()}
         >
-          <button
-            type="button"
-            onClick={() => {
-              duplicateSelected();
-              setCtxMenu(null);
-            }}
-          >
-            <i className="fa-regular fa-clone" />
-            <span>Дублирай елемента</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              moveSelected(-1);
-              setCtxMenu(null);
-            }}
-          >
-            <i className="fa-solid fa-arrow-up" />
-            <span>Премести нагоре</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              moveSelected(1);
-              setCtxMenu(null);
-            }}
-          >
-            <i className="fa-solid fa-arrow-down" />
-            <span>Премести надолу</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              toggleOutlines();
-              setCtxMenu(null);
-            }}
-          >
-            <i className="fa-solid fa-vector-square" />
-            <span>{showOutlines ? 'Скрий контури' : 'Покажи контури'}</span>
-          </button>
-          <button
-            type="button"
-            className="danger"
-            onClick={() => {
-              deleteSelected();
-              setCtxMenu(null);
-            }}
-          >
-            <i className="fa-solid fa-trash" />
-            <span>Изтрий</span>
-          </button>
+          <div className="studio-context-heading">Действия за елемента</div>
+          <button type="button" disabled={!hasSelectedCanvasElement} onClick={() => { copySelectedComponents(false); setCtxMenu(null); }}><i className="fa-regular fa-copy" /><span>Копирай елемента</span><kbd>Ctrl+C</kbd></button>
+          <button type="button" disabled={!hasSelectedCanvasElement} onClick={() => { copySelectedComponents(true); setCtxMenu(null); }}><i className="fa-solid fa-scissors" /><span>Изрежи елемента</span><kbd>Ctrl+X</kbd></button>
+          <button type="button" disabled={!componentClipboardRef.current.items?.length} onClick={() => { pasteClipboardEntry(componentClipboardRef.current.id); setCtxMenu(null); }}><i className="fa-regular fa-clipboard" /><span>Постави елемент</span><kbd>Ctrl+V</kbd></button>
+          <button type="button" disabled={!hasSelectedCanvasElement} onClick={() => { duplicateSelected(); setCtxMenu(null); }}><i className="fa-regular fa-clone" /><span>Дублирай</span></button>
+          <button type="button" disabled={!hasSelectedCanvasElement} onClick={() => { moveSelected(-1); setCtxMenu(null); }}><i className="fa-solid fa-arrow-up" /><span>Премести нагоре</span></button>
+          <button type="button" disabled={!hasSelectedCanvasElement} onClick={() => { moveSelected(1); setCtxMenu(null); }}><i className="fa-solid fa-arrow-down" /><span>Премести надолу</span></button>
+          <div className="studio-context-separator" />
+          <label className="studio-context-color"><span><i className="fa-solid fa-fill-drip" /> Фон на избрания елемент</span><input type="color" value={elementBackground} disabled={!hasSelectedCanvasElement} onChange={(event) => applyElementBackground(event.target.value)} /></label>
+          <button type="button" disabled={!hasSelectedCanvasElement} onClick={() => applyElementBackground('transparent')}><i className="fa-solid fa-eraser" /><span>Премахни фона на елемента</span></button>
+          <div className="studio-context-align" aria-label="Подравняване на съдържанието">
+            <span>Подравняване</span>
+            {['left', 'center', 'right', 'justify'].map((align) => <button key={align} type="button" title={`Подравни ${align}`} disabled={!hasSelectedCanvasElement} onClick={() => (editorRef.current?.getSelectedAll?.() || [editorRef.current?.getSelected()].filter(Boolean)).forEach((component) => component?.addStyle({ 'text-align': align }))}><i className={`fa-solid fa-align-${align}`} /></button>)}
+          </div>
+          <button type="button" onClick={() => { toggleOutlines(); setCtxMenu(null); }}><i className="fa-solid fa-vector-square" /><span>{showOutlines ? 'Скрий контурите' : 'Покажи контурите'}</span></button>
+          {canChangeSiteBackground && <>
+            <div className="studio-context-separator" />
+            <div className="studio-context-heading">Общ фон на сайта</div>
+            <label className="studio-context-color"><span>Светла тема</span><input type="color" value={siteBackground.light || '#faf8f3'} onChange={(event) => onSiteBackgroundChange?.({ ...siteBackground, light: event.target.value })} /></label>
+            <label className="studio-context-color"><span>Тъмна тема</span><input type="color" value={siteBackground.dark || '#121519'} onChange={(event) => onSiteBackgroundChange?.({ ...siteBackground, dark: event.target.value })} /></label>
+            <button type="button" className="studio-context-publish" onClick={saveSiteBackground}><i className="fa-solid fa-cloud-arrow-up" /><span>Запази и публикувай фона</span></button>
+            {siteBackgroundStatus && <small className="studio-context-status">{siteBackgroundStatus}</small>}
+          </>}
+          <div className="studio-context-separator" />
+          <button type="button" className="danger" disabled={!hasSelectedCanvasElement} onClick={() => { deleteSelected(); setCtxMenu(null); }}><i className="fa-solid fa-trash" /><span>Изтрий елемента</span><kbd>Delete</kbd></button>
         </div>
       )}
     </div>

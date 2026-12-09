@@ -66,6 +66,7 @@ export default function VsCodeIde({
   isStandalone = false,
   siteTheme = 'light',
   onSiteThemeChange,
+  siteBackground = { light: '#faf8f3', dark: '#121519' },
 }) {
   const isSingleCss = mode === 'theme';
   const isSingleHtml = mode === 'template';
@@ -267,8 +268,11 @@ export default function VsCodeIde({
   const wordCount = useMemo(() => (currentText.trim() ? currentText.trim().split(/\s+/).length : 0), [currentText]);
 
   const previewDoc = useMemo(() => {
+    const rawPaper = siteBackground?.[activeSiteTheme];
+    const previewPaper = /^#[0-9a-f]{6}$/i.test(rawPaper || '') ? rawPaper : '#faf8f3';
+    const previewThemeCss = `${SITE_THEME_PREVIEW_CSS}\n:root{--paper:${previewPaper}}`;
     if (isSingleCss) {
-      return `<!doctype html><html data-theme="${activeSiteTheme}"><head><style>${SITE_THEME_PREVIEW_CSS}\n${value || ''}</style></head><body><h1>Примерен преглед на тема</h1><p>Това е параграф с активните CSS стилове.</p><a href="#">Примерна връзка</a></body></html>`;
+      return `<!doctype html><html data-theme="${activeSiteTheme}"><head><style>${previewThemeCss}\n${value || ''}</style></head><body><h1>Примерен преглед на тема</h1><p>Това е параграф с активните CSS стилове.</p><a href="#">Примерна връзка</a></body></html>`;
     }
     if (isSingleHtml) {
       const doc = (value || '')
@@ -277,12 +281,12 @@ export default function VsCodeIde({
         .replaceAll('{{content}}', '<p>Основно съдържание на статията...</p>');
       if (/<html\b/i.test(doc)) {
         const themed = doc.replace(/<html\b([^>]*)>/i, (_, attrs) => `<html${attrs.replace(/\sdata-theme=(['"])[^'"]*\1/i, '')} data-theme="${activeSiteTheme}">`);
-        return /<head\b[^>]*>/i.test(themed) ? themed.replace(/<head\b[^>]*>/i, (head) => `${head}<style>${SITE_THEME_PREVIEW_CSS}</style>`) : themed.replace(/<html\b[^>]*>/i, (html) => `${html}<head><style>${SITE_THEME_PREVIEW_CSS}</style></head>`);
+        return /<head\b[^>]*>/i.test(themed) ? themed.replace(/<head\b[^>]*>/i, (head) => `${head}<style>${previewThemeCss}</style>`) : themed.replace(/<html\b[^>]*>/i, (html) => `${html}<head><style>${previewThemeCss}</style></head>`);
       }
-      return `<!doctype html><html data-theme="${activeSiteTheme}"><head><style>${SITE_THEME_PREVIEW_CSS}</style></head><body>${doc}</body></html>`;
+      return `<!doctype html><html data-theme="${activeSiteTheme}"><head><style>${previewThemeCss}</style></head><body>${doc}</body></html>`;
     }
-    return `<!doctype html><html data-theme="${activeSiteTheme}"><head><meta charset="utf-8"><style>${SITE_THEME_PREVIEW_CSS}\n${parsed.cssPart}</style></head><body>${parsed.htmlPart}</body></html>`;
-  }, [isSingleCss, isSingleHtml, value, parsed, activeSiteTheme]);
+    return `<!doctype html><html data-theme="${activeSiteTheme}"><head><meta charset="utf-8"><style>${previewThemeCss}\n${parsed.cssPart}</style></head><body>${parsed.htmlPart}</body></html>`;
+  }, [isSingleCss, isSingleHtml, value, parsed, activeSiteTheme, siteBackground?.light, siteBackground?.dark]);
 
   const diagnostics = useMemo(() => {
     const issues = [];

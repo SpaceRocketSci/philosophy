@@ -1,8 +1,11 @@
 const themeKey = 'philosophy-site-theme';
 let siteThemeSwitcherEnabled = true;
+let activeSiteConfig = { siteBackgroundLight: '#faf8f3', siteBackgroundDark: '#121519' };
 
 function setSiteTheme(mode, persist = siteThemeSwitcherEnabled) {
   document.documentElement.dataset.theme = mode;
+  const siteBackground = mode === 'dark' ? activeSiteConfig.siteBackgroundDark : activeSiteConfig.siteBackgroundLight;
+  if (/^#[0-9a-f]{6}$/i.test(siteBackground || '')) document.documentElement.style.setProperty('--paper', siteBackground);
   const button = document.querySelector('#theme-toggle');
   if (button) {
     button.innerHTML = mode === 'dark' ? '<span aria-hidden="true">☀</span>' : '<span aria-hidden="true">☾</span>';
@@ -116,6 +119,7 @@ async function render() {
     const data = await res.json();
     const site = data.site || {};
     const siteConfig = data.siteConfig || {};
+    activeSiteConfig = siteConfig;
     siteThemeSwitcherEnabled = siteConfig.themeSwitcher !== false;
     const themeToggle = document.querySelector('#theme-toggle');
     if (themeToggle) themeToggle.hidden = !siteThemeSwitcherEnabled;

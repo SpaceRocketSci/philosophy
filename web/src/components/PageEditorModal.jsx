@@ -39,6 +39,8 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
   const [saving, setSaving] = useState(false);
   const [theme, setTheme] = useState(() => localStorage.getItem('cms-editor-theme') || 'light');
   const [siteTheme, setSiteTheme] = useState('light');
+  const [siteConfig, setSiteConfig] = useState(null);
+  const [siteBackground, setSiteBackground] = useState({ light: '#faf8f3', dark: '#121519' });
   const [fontConfig, setFontConfig] = useState({ families: ['DM Sans', 'Cormorant Garamond', 'Manrope'], body: 'DM Sans', heading: 'Cormorant Garamond' });
   const [fontsLoaded, setFontsLoaded] = useState(false);
 
@@ -116,8 +118,19 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
     api('/site-config').then((config) => {
       const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       setSiteTheme(config.defaultTheme === 'light' || config.defaultTheme === 'dark' ? config.defaultTheme : systemTheme);
+      setSiteConfig(config);
+      setSiteBackground({ light: config.siteBackgroundLight || '#faf8f3', dark: config.siteBackgroundDark || '#121519' });
     }).catch(() => {});
   }, []);
+
+  async function saveSiteBackground(nextBackground) {
+    if (user.role === 'editor') throw new Error('Промяната на общия фон на сайта изисква права на администратор.');
+    const config = { ...(siteConfig || {}), siteBackgroundLight: nextBackground.light, siteBackgroundDark: nextBackground.dark };
+    const saved = await api('/site-config', { method: 'PUT', body: config });
+    setSiteConfig(saved);
+    setSiteBackground({ light: saved.siteBackgroundLight, dark: saved.siteBackgroundDark });
+    flash('Фонът на сайта е публикуван за всички страници.');
+  }
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -334,6 +347,10 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
             fonts={fontConfig}
             siteTheme={siteTheme}
             onSiteThemeChange={setSiteTheme}
+            siteBackground={siteBackground}
+            onSiteBackgroundChange={setSiteBackground}
+            onSaveSiteBackground={saveSiteBackground}
+            canChangeSiteBackground={user.role !== 'editor' && !!siteConfig}
           /> : <div className="studio-loading"><i className="fa-solid fa-spinner fa-spin" /> Зареждам шрифтовете…</div>
         )}
 
@@ -346,6 +363,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
             onMetaChange={updateDraft}
             siteTheme={siteTheme}
             onSiteThemeChange={setSiteTheme}
+            siteBackground={siteBackground}
             height="calc(100vh - 58px)"
           />
         )}
@@ -372,7 +390,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
               title="Преглед на страницата"
               className={`preview-frame ${previewDevice}`}
               sandbox="allow-same-origin"
-              srcDoc={`<!doctype html><html data-theme="${siteTheme}"><head><meta charset="utf-8"><style>${SITE_THEME_PREVIEW_CSS}</style></head><body>${draft.content || ''}</body></html>`}
+              srcDoc={`<!doctype html><html data-theme="${siteTheme}"><head><meta charset="utf-8"><style>${SITE_THEME_PREVIEW_CSS}\n:root{--paper:${siteBackground[siteTheme] || '#faf8f3'}}</style></head><body>${draft.content || ''}</body></html>`}
             />
           </div>
         )}

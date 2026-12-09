@@ -3,6 +3,7 @@ import sanitizeHtml from 'sanitize-html';
 
 const jwks = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const text = (value, limit = 10000) => String(value ?? '').trim().slice(0, limit);
+const hexColor = (value, fallback) => /^#[0-9a-f]{6}$/i.test(String(value || '')) ? String(value).toLowerCase() : fallback;
 const slugify = value => text(value, 120).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'page';
 const editorConfig = { bold:true,italic:true,underline:true,strike:true,headings:true,lists:true,taskLists:true,links:true,images:true,tables:true,code:true,alignment:true,blockquote:true,highlight:true,textColor:true,scriptText:true,animations:true };
 const safeOptions = {
@@ -90,7 +91,7 @@ async function publish(env) {
   const settings = await rows(env, 'SELECT key,value FROM settings');
   const values = Object.fromEntries(settings.map(item => [item.key,item.value]));
   const parseSetting = (key, fallback) => { try { return JSON.parse(values[key] || 'null') ?? fallback } catch { return fallback } };
-  const snapshot = { pages:pages.map(page=>({...page,content:sanitizePageContent(page.content)})), templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:safeCss(theme?.styles||''), site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''}, siteConfig:{headerTagline:'',footerText:values.siteDescription||'Място за текстове и идеи.',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',menu:[],...parseSetting('siteConfig',{})}, fonts:parseSetting('siteFonts',{families:['DM Sans','Cormorant Garamond','Manrope'],body:'DM Sans',heading:'Cormorant Garamond'}) };
+  const snapshot = { pages:pages.map(page=>({...page,content:sanitizePageContent(page.content)})), templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:safeCss(theme?.styles||''), site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''}, siteConfig:{headerTagline:'',footerText:values.siteDescription||'Място за текстове и идеи.',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',siteBackgroundLight:'#faf8f3',siteBackgroundDark:'#121519',menu:[],...parseSetting('siteConfig',{})}, fonts:parseSetting('siteFonts',{families:['DM Sans','Cormorant Garamond','Manrope'],body:'DM Sans',heading:'Cormorant Garamond'}) };
   const serialized = JSON.stringify(snapshot, null, 2);
   if (new TextEncoder().encode(serialized).length > 900000) throw new Error('Съдържанието за публикуване надхвърля лимита на GitHub файла.');
   const path = 'web/public/content.json', branch = env.GITHUB_BRANCH || 'main';
@@ -167,7 +168,7 @@ async function handle(request, env) {
   }
   if(path==='/site-config'&&request.method==='GET'){
     const row=await first(env,'SELECT value FROM settings WHERE key=?','siteConfig');
-    const defaults={headerTagline:'',footerText:'',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',menu:[]};
+    const defaults={headerTagline:'',footerText:'',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',siteBackgroundLight:'#faf8f3',siteBackgroundDark:'#121519',menu:[]};
     try{return reply({...defaults,...(JSON.parse(row?.value||'null')||{})})}catch{return reply(defaults)}
   }
   if(path==='/site-config'&&request.method==='PUT'){
@@ -186,7 +187,7 @@ async function handle(request, env) {
       }
     }
     for(const item of menu)if(item.parentId){const parent=menu.find(row=>row.id===item.parentId);if(!parent||parent.kind!=='group'||item.kind!=='link')return reply({error:'Подменюто трябва да е връзка в съществуващ dropdown.'},400)}
-    const config={headerTagline:text(body.headerTagline,120),footerText:text(body.footerText,500),searchEnabled:!!body.searchEnabled,searchPlaceholder:text(body.searchPlaceholder,80)||'Търси в сайта…',themeSwitcher:body.themeSwitcher!==false,defaultTheme:['light','dark','system'].includes(body.defaultTheme)?body.defaultTheme:'system',menu};
+    const config={headerTagline:text(body.headerTagline,120),footerText:text(body.footerText,500),searchEnabled:!!body.searchEnabled,searchPlaceholder:text(body.searchPlaceholder,80)||'Търси в сайта…',themeSwitcher:body.themeSwitcher!==false,defaultTheme:['light','dark','system'].includes(body.defaultTheme)?body.defaultTheme:'system',siteBackgroundLight:hexColor(body.siteBackgroundLight,'#faf8f3'),siteBackgroundDark:hexColor(body.siteBackgroundDark,'#121519'),menu};
     await run(env,'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','siteConfig',JSON.stringify(config));
     await publish(env);return reply({ok:true,published:true,...config});
   }
