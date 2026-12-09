@@ -114,6 +114,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
   const zoomRef = useRef(100);
   const nudgeRef = useRef(new Map());
   const guidesEnabledRef = useRef(true);
+  const componentClipboardRef = useRef({ items: [], parent: null, index: null });
+  const clipboardHistoryRef = useRef([]);
 
   const [leftTab, setLeftTab] = useState('insert'); // insert | layouts | layers | themes
   const [rightTab, setRightTab] = useState('design'); // design | page
@@ -126,6 +128,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
   const [showGuides, setShowGuides] = useState(true);
   const [activeTheme, setActiveTheme] = useState('classical');
   const [ctxMenu, setCtxMenu] = useState(null); // { x, y }
+  const [clipboardHistoryOpen, setClipboardHistoryOpen] = useState(false);
+  const [clipboardHistory, setClipboardHistory] = useState([]);
   const [uploadState, setUploadState] = useState('');
   const [canvasPosition, setCanvasPosition] = useState({ x: 0, y: 0 });
   const fontFamilies = fonts?.families?.length ? fonts.families : ['DM Sans', 'Cormorant Garamond', 'Manrope'];
@@ -141,6 +145,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
       container: hostRef.current,
       height: '100%',
       width: 'auto',
+      multipleSelection: true,
       storageManager: false,
       plugins: [presetWebpage, blocksBasic, blocksFlexbox, formsPlugin, navbarPlugin, exportPlugin, gradientPlugin],
       panels: { defaults: [] },
@@ -240,6 +245,18 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
     ed.on('update', sync);
     ed.on('component:selected', () => setCtxMenu(null));
 
+    const selectAllCanvasComponents = (event) => {
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'a') return false;
+      const target = event.target;
+      if (target?.isContentEditable || target?.closest?.('input, textarea, select, [contenteditable="true"]')) return false;
+      const components = ed.getWrapper()?.components()?.models || [];
+      if (!components.length) return false;
+      event.preventDefault();
+      ed.select(components[0]);
+      if (components.length > 1) ed.selectAdd(components.slice(1));
+      return true;
+    };
+
     const attachFrameEvents = () => {
       const frameEl = ed.Canvas.getFrameEl();
       const frameDoc = frameEl?.contentDocument;
@@ -285,6 +302,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
       frameDoc.addEventListener('pointerup', updateGuides, { passive: true });
 
       frameDoc.addEventListener('keydown', (event) => {
+        if (handleComponentClipboardShortcut(event)) return;
+        if (selectAllCanvasComponents(event)) return;
         if ((event.ctrlKey || event.metaKey) && ['+', '=', '-', '_'].includes(event.key)) {
           event.preventDefault();
           handleZoom(zoomRef.current + (event.key === '-' || event.key === '_' ? -10 : 10));
@@ -470,9 +489,64 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
 
   function deleteSelected() {
     const ed = editorRef.current;
-    const sel = ed?.getSelected();
-    if (!sel || sel.is('wrapper')) return;
-    sel.remove();
+    const selected = ed?.getSelectedAll?.() || [ed?.getSelected()].filter(Boolean);
+    selected.filter((component) => component && !component.is('wrapper')).forEach((component) => component.remove());
+  }
+
+  function handleComponentClipboardShortcut(event) {
+    const editable = event.target?.isContentEditable || event.target?.closest?.('input,textarea,select,[contenteditable="true"]');
+    if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'v' && !editable) {
+      event.preventDefault();
+      setClipboardHistoryOpen((open) => !open);
+      setCtxMenu(null);
+      return true;
+    }
+    if (!(event.ctrlKey || event.metaKey) || editable) return false;
+    const ed = editorRef.current;
+    if (!ed) return false;
+    const key = event.key.toLowerCase();
+    if (key === 'x' || key === 'c') {
+      const selected = (ed.getSelectedAll?.() || [ed.getSelected()].filter(Boolean)).filter((component) => component && !component.is('wrapper'));
+      if (!selected.length) return false;
+      event.preventDefault();
+      const parent = selected[0].parent();
+      const sameParent = selected.every((component) => component.parent() === parent);
+      const index = sameParent ? Math.min(...selected.map((component) => parent.components().indexOf(component))) : null;
+      const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const items = selected.map((component) => component.clone());
+      const entry = {
+        id,
+        items,
+        parent: sameParent ? parent : null,
+        index,
+        label: selected.length > 1 ? `${selected.length} елемента` : (selected[0].getName?.() || selected[0].get('tagName') || 'Елемент'),
+        preview: selected.map((component) => (component.getEl()?.textContent || '').trim()).filter(Boolean).join(' · ').slice(0, 100),
+        kind: key === 'x' ? 'Изрязано' : 'Копирано',
+      };
+      clipboardHistoryRef.current = [entry, ...clipboardHistoryRef.current].slice(0, 20);
+      setClipboardHistory(clipboardHistoryRef.current.map(({ id: entryId, label, preview, kind }) => ({ id: entryId, label, preview, kind })));
+      componentClipboardRef.current = entry;
+      if (key === 'x') selected.forEach((component) => component.remove());
+      return true;
+    }
+    if (key === 'v' && componentClipboardRef.current.items?.length) {
+      event.preventDefault();
+      pasteClipboardEntry(componentClipboardRef.current.id);
+      return true;
+    }
+    return false;
+  }
+
+  function pasteClipboardEntry(id) {
+    const ed = editorRef.current;
+    const entry = clipboardHistoryRef.current.find((item) => item.id === id);
+    if (!ed || !entry?.items?.length) return;
+    const parent = entry.parent || ed.getSelected()?.parent() || ed.getWrapper();
+    const pasted = entry.items.map((component) => component.clone());
+      const added = parent?.components()?.add(pasted, entry.parent && Number.isInteger(entry.index) ? { at: entry.index } : {}) || [];
+    if (added.length) ed.select(added[0]);
+    componentClipboardRef.current = entry;
+    setClipboardHistoryOpen(false);
   }
 
   function panCanvas(dx, dy) {
@@ -486,14 +560,26 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
 
   useEffect(() => {
     const onKeyDown = (event) => {
+      if (handleComponentClipboardShortcut(event)) return;
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a') {
+        if (event.target?.isContentEditable || event.target?.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+        const ed = editorRef.current;
+        const components = ed?.getWrapper()?.components()?.models || [];
+        if (components.length) {
+          event.preventDefault();
+          ed.select(components[0]);
+          if (components.length > 1) ed.selectAdd(components.slice(1));
+        }
+        return;
+      }
       if ((event.ctrlKey || event.metaKey) && ['+', '=', '-', '_'].includes(event.key)) {
-        if (event.target.closest('input,textarea,select')) return;
+        if (event.target?.closest?.('input,textarea,select')) return;
         event.preventDefault();
         handleZoom(zoomRef.current + (event.key === '-' || event.key === '_' ? -10 : 10));
         return;
       }
       if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
-      if (event.target.closest('input,textarea,select,[contenteditable="true"]')) return;
+      if (event.target?.isContentEditable || event.target?.closest?.('input,textarea,select,[contenteditable="true"]')) return;
       const selected = editorRef.current?.getSelected();
       if (selected && !selected.is('wrapper') && !event.shiftKey) {
         event.preventDefault();
@@ -518,7 +604,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
   }, [navTool]);
 
   return (
-    <div className="studio-shell" onClick={() => ctxMenu && setCtxMenu(null)}>
+    <div className="studio-shell" onClick={() => { if (ctxMenu) setCtxMenu(null); if (clipboardHistoryOpen) setClipboardHistoryOpen(false); }}>
       {/* Top Figma-style Studio Toolbar */}
       <div className="studio-toolbar">
         <div className="studio-tool-group">
@@ -577,6 +663,10 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
             }}
           >
             <i className="fa-solid fa-plus" />
+          </button>
+          <button type="button" className={`studio-icon-btn ${clipboardHistoryOpen ? 'active' : ''}`} title="История на клипборда (Ctrl+Alt+V)" aria-label="История на клипборда" aria-expanded={clipboardHistoryOpen} onClick={(event) => { event.stopPropagation(); setClipboardHistoryOpen((open) => !open); }}>
+            <i className="fa-regular fa-clipboard" />
+            {clipboardHistory.length > 0 && <span className="studio-clipboard-count">{clipboardHistory.length}</span>}
           </button>
         </div>
 
@@ -659,8 +749,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
 
         {/* Left Drawer + Arrow Toggle */}
         <aside className={`studio-left ${leftOpen ? '' : 'collapsed'}`}>
-          {leftOpen && (
-            <div className="studio-panel-scroll">
+          <div className="studio-panel-scroll">
               <div className={leftTab === 'insert' ? '' : 'studio-hidden'}>
                 <div className="studio-section-title">Бързи блокове (Gutenberg)</div>
                 <div className="studio-asset-actions">
@@ -737,8 +826,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
                   </button>
                 ))}
               </div>
-            </div>
-          )}
+          </div>
           <button
             type="button"
             className="studio-edge-arrow left"
@@ -815,9 +903,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
                 </button>
           </nav>
 
-          {rightOpen && (
-            <>
-              <div className="studio-panel-scroll">
+          <div className="studio-panel-scroll">
                 <div className={rightTab === 'design' ? '' : 'studio-hidden'}>
                   <div className="studio-gjs-selectors" />
                   <div className="studio-gjs-traits" />
@@ -826,11 +912,33 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
                 <div className={rightTab === 'page' ? 'studio-page-settings' : 'studio-hidden'}>
                   {sidebarContent}
                 </div>
-              </div>
-            </>
-          )}
+          </div>
         </aside>
       </div>
+
+      {clipboardHistoryOpen && (
+        <section className="studio-clipboard-history" aria-label="История на клипборда" onClick={(event) => event.stopPropagation()}>
+          <header>
+            <strong>История на клипборда</strong>
+            <div>
+              <span>Ctrl+Alt+V</span>
+              <button type="button" title="Изчисти историята" aria-label="Изчисти историята" onClick={() => { clipboardHistoryRef.current = []; componentClipboardRef.current = { items: [], parent: null, index: null }; setClipboardHistory([]); }}><i className="fa-solid fa-trash-can" /></button>
+              <button type="button" title="Затвори" aria-label="Затвори" onClick={() => setClipboardHistoryOpen(false)}><i className="fa-solid fa-xmark" /></button>
+            </div>
+          </header>
+          {clipboardHistory.length ? (
+            <div className="studio-clipboard-items">
+              {clipboardHistory.map((entry) => (
+                <button type="button" className="studio-clipboard-entry" key={entry.id} onClick={() => pasteClipboardEntry(entry.id)}>
+                  <i className={`fa-solid ${entry.kind === 'Изрязано' ? 'fa-scissors' : 'fa-copy'}`} />
+                  <span><strong>{entry.label}</strong><small>{entry.preview || entry.kind}</small></span>
+                  <kbd>Постави</kbd>
+                </button>
+              ))}
+            </div>
+          ) : <p>Копирай или изрежи елемент от платното, за да се появи тук.</p>}
+        </section>
+      )}
 
       {/* Right-click Context Menu */}
       {ctxMenu && (

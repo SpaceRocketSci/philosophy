@@ -654,6 +654,7 @@ export default function App() {
   const [comments, setComments] = useState([]);
   const [selected, setSelected] = useState(null);
   const [modal, setModal] = useState('');
+  const [editorRoute, setEditorRoute] = useState(() => new URLSearchParams(window.location.search).get('editor'));
   const [editorConfig, setEditorConfig] = useState(defaultEditorConfig);
 
   const isAdmin = user && user.role !== 'editor';
@@ -665,6 +666,29 @@ export default function App() {
   };
 
   const loadPages = () => api('/pages').then(setPages).catch((e) => flash(e.message));
+
+  function openEditor(page = null) {
+    setModal('');
+    setSelected(page);
+    const key = page?.id ? String(page.id) : 'new';
+    const url = new URL(window.location.href);
+    url.searchParams.set('editor', key);
+    window.history.pushState({ editor: key }, '', url);
+    setEditorRoute(key);
+  }
+
+  function closeEditorRoute() {
+    const url = new URL(window.location.href);
+    url.searchParams.delete('editor');
+    window.history.replaceState({}, '', url);
+    setEditorRoute(null);
+  }
+
+  useEffect(() => {
+    const onPopState = () => setEditorRoute(new URLSearchParams(window.location.search).get('editor'));
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   useEffect(
     () =>
@@ -831,6 +855,12 @@ export default function App() {
 
   if (!user) return <Login />;
 
+  if (editorRoute) {
+    const routePage = editorRoute === 'new' ? null : selected?.id === Number(editorRoute) ? selected : pages.find((page) => page.id === Number(editorRoute));
+    if (editorRoute !== 'new' && !routePage) return <div className="editor-route-loading"><i className="fa-solid fa-spinner fa-spin" /> Зареждам страницата…</div>;
+    return <PageEditorModal item={routePage} user={user} onClose={closeEditorRoute} onSaved={() => { closeEditorRoute(); loadPages(); }} flash={flash} />;
+  }
+
   const nav = [
     ['home', 'fa-house', 'Табло'],
     ['pages', 'fa-file-lines', 'Страници'],
@@ -933,8 +963,7 @@ export default function App() {
             <button
               className="btn btn-primary btn-small"
               onClick={() => {
-                setSelected(null);
-                setModal('editor');
+                openEditor();
               }}
             >
               ＋ Нова страница
@@ -980,8 +1009,7 @@ export default function App() {
                   <PageRows
                     pages={pages.slice(0, 6)}
                     open={(p) => {
-                      setSelected(p);
-                      setModal('editor');
+                      openEditor(p);
                     }}
                     comments={openComments}
                     remove={removePage}
@@ -999,8 +1027,7 @@ export default function App() {
                   <button
                     className="btn"
                     onClick={() => {
-                      setSelected(null);
-                      setModal('editor');
+                      openEditor();
                     }}
                   >
                     Създай нова страница →
@@ -1019,8 +1046,7 @@ export default function App() {
                   <button
                     className="btn btn-primary"
                     onClick={() => {
-                      setSelected(null);
-                      setModal('editor');
+                      openEditor();
                     }}
                   >
                     ＋ Нова страница
@@ -1031,8 +1057,7 @@ export default function App() {
                 <PageRows
                   pages={pages}
                   open={(p) => {
-                    setSelected(p);
-                    setModal('editor');
+                    openEditor(p);
                   }}
                   comments={openComments}
                   remove={removePage}
@@ -1104,8 +1129,7 @@ export default function App() {
                   <PageRows
                     pages={pages.filter((p) => p.author_id === user.id || p.review_status)}
                     open={(p) => {
-                      setSelected(p);
-                      setModal('editor');
+                      openEditor(p);
                     }}
                     comments={openComments}
                     remove={() => {}}
@@ -1191,7 +1215,7 @@ export default function App() {
       {modal && (
         <div
           className="modal-backdrop"
-          onMouseDown={(e) => e.target === e.currentTarget && modal !== 'editor' && setModal('')}
+          onMouseDown={(e) => e.target === e.currentTarget && setModal('')}
         >
           <motion.section
             initial={{ opacity: 0, scale: 0.98, y: 8 }}
@@ -1199,18 +1223,7 @@ export default function App() {
             transition={{ duration: 0.16 }}
             className="modal"
           >
-            {modal === 'editor' ? (
-              <PageEditorModal
-                item={selected}
-                user={user}
-                onClose={() => setModal('')}
-                onSaved={() => {
-                  setModal('');
-                  loadPages();
-                }}
-                flash={flash}
-              />
-            ) : modal === 'comments' ? (
+            {modal === 'comments' ? (
               <Comments page={selected} />
             ) : (
               <>
