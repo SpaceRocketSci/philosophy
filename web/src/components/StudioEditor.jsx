@@ -312,6 +312,84 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
       frameDoc.addEventListener('pointermove', updateGuides, { passive: true });
       frameDoc.addEventListener('pointerup', updateGuides, { passive: true });
 
+      let marquee = null;
+      const currentSelection = () => ed.getSelectedAll?.() || [ed.getSelected()].filter(Boolean);
+      const setSelection = (components, additive, toggle) => {
+        const current = currentSelection().filter((component) => component && !component.is('wrapper'));
+        const next = new Set(current);
+        components.forEach((component) => {
+          if (toggle && !additive) {
+            if (next.has(component)) next.delete(component);
+            else next.add(component);
+          } else next.add(component);
+        });
+        const result = [...next];
+        if (!result.length) ed.selectRemove(current);
+        else {
+          ed.select(result[0]);
+          if (result.length > 1) ed.selectAdd(result.slice(1));
+        }
+      };
+      const onMarqueeStart = (event) => {
+        if (event.button !== 0 || !(event.shiftKey || event.ctrlKey || event.metaKey)) return;
+        if (event.target?.isContentEditable || event.target?.closest?.('input,textarea,select,[contenteditable="true"]')) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const box = frameDoc.createElement('div');
+        box.className = 'cms-selection-marquee';
+        box.style.cssText = 'position:fixed;z-index:2147483646;pointer-events:none;border:1px solid #3478f6;background:rgba(52,120,246,.14);box-shadow:0 0 0 1px rgba(255,255,255,.55);box-sizing:border-box';
+        frameDoc.body.append(box);
+        marquee = { box, startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY, additive: event.shiftKey, toggle: event.ctrlKey || event.metaKey, target: event.target };
+      };
+      const onMarqueeMove = (event) => {
+        if (!marquee) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        marquee.x = event.clientX;
+        marquee.y = event.clientY;
+        const left = Math.min(marquee.startX, marquee.x);
+        const top = Math.min(marquee.startY, marquee.y);
+        marquee.box.style.left = `${left}px`;
+        marquee.box.style.top = `${top}px`;
+        marquee.box.style.width = `${Math.abs(marquee.x - marquee.startX)}px`;
+        marquee.box.style.height = `${Math.abs(marquee.y - marquee.startY)}px`;
+      };
+      const onMarqueeEnd = (event) => {
+        if (!marquee) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        const selection = marquee;
+        marquee = null;
+        selection.box.remove();
+        const dragged = Math.hypot(selection.x - selection.startX, selection.y - selection.startY) > 4;
+        const selectableTags = new Set(['ARTICLE', 'SECTION', 'DIV', 'HEADER', 'FOOTER', 'MAIN', 'ASIDE', 'NAV', 'UL', 'OL', 'LI', 'TABLE', 'THEAD', 'TBODY', 'TR', 'TD', 'TH', 'FIGURE', 'FORM', 'FIELDSET', 'BLOCKQUOTE', 'PRE', 'P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'IMG', 'VIDEO', 'IFRAME', 'HR', 'BUTTON']);
+        const candidates = [];
+        const collectComponents = (models, ancestors = []) => models.forEach((component) => {
+          const element = component.getEl();
+          if (element && selectableTags.has(element.tagName)) candidates.push({ component, element, ancestors });
+          collectComponents(component.components()?.models || [], [...ancestors, component]);
+        });
+        collectComponents(ed.getWrapper()?.components()?.models || []);
+        let hits;
+        if (dragged) {
+          const area = { left: Math.min(selection.startX, selection.x), right: Math.max(selection.startX, selection.x), top: Math.min(selection.startY, selection.y), bottom: Math.max(selection.startY, selection.y) };
+          const intersecting = candidates.filter(({ element }) => {
+            const rect = element.getBoundingClientRect();
+            return rect.width && rect.height && rect.right > area.left && rect.left < area.right && rect.bottom > area.top && rect.top < area.bottom;
+          });
+          hits = intersecting.filter(({ component }) => !intersecting.some(({ ancestors }) => ancestors.includes(component))).map(({ component }) => component);
+        } else {
+          let target = event.target?.nodeType === 1 ? event.target : selection.target;
+          const candidate = candidates.filter(({ element }) => element === target || element.contains(target)).pop();
+          hits = candidate ? [candidate.component] : [];
+        }
+        if (hits.length) setSelection(hits, selection.additive, selection.toggle);
+      };
+      frameDoc.addEventListener('pointerdown', onMarqueeStart, true);
+      frameDoc.addEventListener('pointermove', onMarqueeMove, true);
+      frameDoc.addEventListener('pointerup', onMarqueeEnd, true);
+      frameDoc.addEventListener('pointercancel', onMarqueeEnd, true);
+
       frameDoc.addEventListener('keydown', (event) => {
         if (handleComponentClipboardShortcut(event)) return;
         if (selectAllCanvasComponents(event)) return;
@@ -628,7 +706,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
           <button
             type="button"
             className={`studio-icon-btn ${navTool === 'select' ? 'active' : ''}`}
-            title="Избор (Select)"
+            title="Избор (Select) · Shift/Ctrl + влачене за маркиране на няколко елемента"
             onClick={() => setNavTool('select')}
           >
             <i className="fa-solid fa-arrow-pointer" />
