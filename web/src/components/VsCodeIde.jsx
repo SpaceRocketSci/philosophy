@@ -1,5 +1,6 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Editor from '@monaco-editor/react';
+import { initVimMode } from 'monaco-vim';
 
 function splitHtmlAndCss(raw) {
   const source = String(raw || '');
@@ -98,6 +99,11 @@ export default function VsCodeIde({
   const [panelTab, setPanelTab] = useState('terminal'); // problems | output | terminal
   const [searchQuery, setSearchQuery] = useState('');
   const [cursor, setCursor] = useState({ ln: 1, col: 1 });
+  const [vimMode, setVimMode] = useState(() => localStorage.getItem('philosophy-ide-vim') === 'true');
+  const monacoEditorRef = useRef(null);
+  const vimStatusRef = useRef(null);
+  const vimBindingRef = useRef(null);
+  useEffect(() => () => vimBindingRef.current?.dispose(), []);
   const [wordWrap, setWordWrap] = useState('on');
   const [zoomPct, setZoomPct] = useState(100);
   const [ctxMenu, setCtxMenu] = useState(null);
@@ -722,6 +728,9 @@ export default function VsCodeIde({
                     editor.onDidChangeCursorPosition((e) => {
                       setCursor({ ln: e.position.lineNumber, col: e.position.column });
                     });
+                    const binding = initVimMode(editor, vimStatusRef.current);
+                    vimBindingRef.current = binding;
+                    if (!vimMode) binding.dispose();
                   }}
                   options={{
                     fontSize: Math.round(13.5 * (zoomPct / 100)),
@@ -917,6 +926,15 @@ export default function VsCodeIde({
           {isExtEnabled('wordcount') && <span>{wordCount} думи</span>}
         </div>
         <div className="vsc-status-right">
+          <span ref={vimStatusRef} className={`vsc-vim-status ${vimMode ? 'active' : ''}`} aria-live="polite" />
+          <button type="button" className={`vsc-status-item ${vimMode ? 'vim-active' : ''}`} title="Превключи стандартна/Vim навигация" onClick={() => {
+            const next = !vimMode;
+            setVimMode(next);
+            localStorage.setItem('philosophy-ide-vim', String(next));
+            if (next && monacoEditorRef.current && vimStatusRef.current) vimBindingRef.current = initVimMode(monacoEditorRef.current, vimStatusRef.current);
+            else { vimBindingRef.current?.dispose(); vimBindingRef.current = null; }
+            monacoEditorRef.current?.focus();
+          }}>{vimMode ? 'Vim' : 'Standard'}</button>
           <span>
             Ln {cursor.ln}, Col {cursor.col}
           </span>

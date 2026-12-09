@@ -30,6 +30,7 @@
     "grapesjs-style-gradient": "latest",
     "helmet": "^8.0.0",
     "jose": "^6.0.0",
+    "monaco-vim": "^0.4.4",
     "multer": "^1.4.5-lts.1",
     "sanitize-html": "^2.17.0"
   },

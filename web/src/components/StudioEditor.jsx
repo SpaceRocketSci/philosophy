@@ -112,6 +112,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
   const zoomRef = useRef(100);
+  const nudgeRef = useRef(new Map());
 
   const [leftTab, setLeftTab] = useState('insert'); // insert | layouts | layers | themes
   const [rightTab, setRightTab] = useState('design'); // design | page
@@ -124,6 +125,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
   const [activeTheme, setActiveTheme] = useState('classical');
   const [ctxMenu, setCtxMenu] = useState(null); // { x, y }
   const [uploadState, setUploadState] = useState('');
+  const [canvasPosition, setCanvasPosition] = useState({ x: 0, y: 0 });
   const fontFamilies = fonts?.families?.length ? fonts.families : ['DM Sans', 'Cormorant Garamond', 'Manrope'];
 
   useEffect(() => {
@@ -234,11 +236,35 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
       onChangeRef.current(css ? `<style data-cms-style>${css}</style>${bodyHtml}` : bodyHtml);
     };
     ed.on('update', sync);
+    ed.on('component:selected', () => setCtxMenu(null));
 
     const attachFrameEvents = () => {
       const frameEl = ed.Canvas.getFrameEl();
       const frameDoc = frameEl?.contentDocument;
       if (!frameDoc) return;
+
+      frameDoc.addEventListener('keydown', (event) => {
+        if (!event.key.startsWith('Arrow') || event.target.isContentEditable) return;
+        const selected = ed.getSelected();
+        if (selected && !selected.is('wrapper') && !event.shiftKey) {
+          event.preventDefault();
+          const amount = event.altKey ? 10 : 1;
+          const position = nudgeRef.current.get(selected.cid) || { x: 0, y: 0 };
+          const delta = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -amount : amount;
+          if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') position.x += delta;
+          else position.y += delta;
+          nudgeRef.current.set(selected.cid, position);
+          selected.addStyle({ transform: `translate(${position.x}px, ${position.y}px)` });
+        } else {
+          event.preventDefault();
+          const amount = event.altKey ? 80 : 28;
+          const x = event.key === 'ArrowLeft' ? amount : event.key === 'ArrowRight' ? -amount : 0;
+          const y = event.key === 'ArrowUp' ? amount : event.key === 'ArrowDown' ? -amount : 0;
+          const coords = ed.Canvas.getCoords();
+          ed.Canvas.setCoords(coords.x + x, coords.y + y);
+          setCanvasPosition({ x: coords.x + x, y: coords.y + y });
+        }
+      });
 
       frameDoc.addEventListener('contextmenu', (e) => {
         e.preventDefault();
@@ -403,6 +429,42 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
     sel.remove();
   }
 
+  function panCanvas(dx, dy) {
+    const canvas = editorRef.current?.Canvas;
+    if (!canvas) return;
+    const current = canvas.getCoords();
+    const next = { x: current.x + dx, y: current.y + dy };
+    canvas.setCoords(next.x, next.y);
+    setCanvasPosition(next);
+  }
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+      if (event.target.closest('input,textarea,select,[contenteditable="true"]')) return;
+      const selected = editorRef.current?.getSelected();
+      if (selected && !selected.is('wrapper') && !event.shiftKey) {
+        event.preventDefault();
+        const distance = event.altKey ? 10 : 1;
+        const delta = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -distance : distance;
+        const key = selected.cid;
+        const position = nudgeRef.current.get(key) || { x: 0, y: 0 };
+        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') position.x += delta;
+        else position.y += delta;
+        nudgeRef.current.set(key, position);
+        selected.addStyle({ transform: `translate(${position.x}px, ${position.y}px)` });
+        return;
+      }
+      if (navTool === 'hand' || event.shiftKey || !selected || selected.is('wrapper')) {
+        event.preventDefault();
+        const step = event.altKey ? 80 : 28;
+        panCanvas(event.key === 'ArrowLeft' ? step : event.key === 'ArrowRight' ? -step : 0, event.key === 'ArrowUp' ? step : event.key === 'ArrowDown' ? -step : 0);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [navTool]);
+
   return (
     <div className="studio-shell" onClick={() => ctxMenu && setCtxMenu(null)}>
       {/* Top Figma-style Studio Toolbar */}
@@ -493,16 +555,18 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
           </div>
           <button
             type="button"
-            className="studio-icon-btn"
-            title="Ляв панел"
+            className={`studio-icon-btn studio-panel-toggle ${leftOpen ? 'active' : ''}`}
+            title={leftOpen ? 'Скрий левия панел' : 'Покажи левия панел'}
+            aria-expanded={leftOpen}
             onClick={() => setLeftOpen(!leftOpen)}
           >
             <i className="fa-solid fa-table-columns" />
           </button>
           <button
             type="button"
-            className="studio-icon-btn"
-            title="Десен инспектор"
+            className={`studio-icon-btn studio-panel-toggle ${rightOpen ? 'active' : ''}`}
+            title={rightOpen ? 'Скрий десния панел' : 'Покажи десния панел'}
+            aria-expanded={rightOpen}
             onClick={() => setRightOpen(!rightOpen)}
           >
             <i className="fa-solid fa-sliders" />
@@ -634,7 +698,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
         <div
           className="studio-canvas-wrap"
           onPointerDown={(e) => {
-            if (navTool !== 'hand' || e.button !== 0) return;
+            if (!((navTool === 'hand' && e.button === 0) || e.button === 1)) return;
             const canvas = editorRef.current?.Canvas;
             if (!canvas) return;
             e.preventDefault();
@@ -645,6 +709,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
             const origin = canvas.getCoords();
             const onMove = (ev) => {
               canvas.setCoords(origin.x + ev.clientX - startX, origin.y + ev.clientY - startY);
+              setCanvasPosition({ x: origin.x + ev.clientX - startX, y: origin.y + ev.clientY - startY });
             };
             const onUp = () => {
               window.removeEventListener('pointermove', onMove);
@@ -662,6 +727,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts })
           }}
         >
           <div ref={hostRef} className="studio-gjs-host" />
+          <input className="canvas-scrollbar-x" aria-label="Хоризонтално придвижване" title="Плъзни за движение наляво и надясно" type="range" min="-1200" max="1200" value={canvasPosition.x} onChange={(e) => { const x = Number(e.target.value); panCanvas(x - canvasPosition.x, 0); }} />
+          <input className="canvas-scrollbar-y" aria-label="Вертикално придвижване" title="Плъзни за движение нагоре и надолу" type="range" min="-1200" max="1200" value={canvasPosition.y} onChange={(e) => { const y = Number(e.target.value); panCanvas(0, y - canvasPosition.y); }} />
         </div>
 
         {/* Right Sidebar: Figma Design Inspector + WordPress Page Settings + Arrow Toggle */}
