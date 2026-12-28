@@ -384,6 +384,7 @@ function TeamsPanel({ flash, actor }) {
   const [pageAccess, setPageAccess] = useState({});
   const [teamActions, setTeamActions] = useState({});
   const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
   const refresh = () => api('/teams').then(setData).catch((e) => flash(e.message)).finally(() => setLoading(false));
   useEffect(() => { refresh(); }, []);
 
@@ -401,12 +402,15 @@ function TeamsPanel({ flash, actor }) {
   }
   async function save(event) {
     event.preventDefault();
+    if (saving) return;
     try {
+      setSaving(true);
       let id = editing?.id;
       if (!id) id = (await api('/teams', { method: 'POST', body: { name, description } })).id;
       await api(`/teams/${id}`, { method: 'PUT', body: { name, description, memberIds, permissions: { actions: teamActions }, pages: Object.entries(pageAccess).filter(([, p]) => p.canView).map(([pageId, p]) => ({ pageId: Number(pageId), ...p })) } });
       setDialogOpen(false); setEditing(null); await refresh(); flash('Екипът и достъпът са запазени.');
     } catch (e) { flash(e.message); }
+    finally { setSaving(false); }
   }
   async function remove(team) {
     if (!confirm(`Да изтрия ли екипа „${team.name}“?`)) return;
@@ -424,13 +428,13 @@ function TeamsPanel({ flash, actor }) {
       </div>) : <Empty title="Няма екипи" text="Създай екип, избери редакторите и посочи страниците, до които имат достъп." />}
     </section>
     {dialogOpen && <div className="modal-backdrop"><section className="modal code-modal"><form onSubmit={save}>
-      <h2>{editing.id ? 'Настройки на екипа' : 'Нов екип'}</h2>
+      <h2>{editing?.id ? 'Настройки на екипа' : 'Нов екип'}</h2>
       <Field label="Име" value={name} onChange={(e) => setName(e.target.value)} required />
       <Field label="Описание" value={description} onChange={(e) => setDescription(e.target.value)} />
       <div className="field"><label>Редактори</label><div className="team-choice-list">{data.users.filter((u) => u.role === 'editor' || actor.role === 'owner').map((u) => <label key={u.id} className="team-choice"><input type="checkbox" checked={memberIds.includes(u.id)} onChange={(e) => setMemberIds((ids) => e.target.checked ? [...ids, u.id] : ids.filter((id) => id !== u.id))} /><span>{u.name}<small>{u.email} · {roles[u.role]}</small></span></label>)}</div></div>
       <div className="field"><label>Страници и права</label><div className="team-page-list">{data.pages.map((page) => { const flags = pageAccess[page.id] || {}; return <div className="team-page-row" key={page.id}><strong>{page.title}</strong><label><input type="checkbox" checked={!!flags.canView} onChange={(e) => setPageFlag(page.id, 'canView', e.target.checked)} /> Преглед</label><label><input type="checkbox" checked={!!flags.canEdit} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canEdit', e.target.checked)} /> Редакция</label><label><input type="checkbox" checked={!!flags.canComment} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canComment', e.target.checked)} /> Коментари</label></div>; })}</div></div>
       <div className="field"><label>Права за екипа</label><div className="rights-grid">{[['pages.create','Създаване на страници'],['pages.delete','Изтриване на страници'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Общ чат'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['themes.view','Теми'],['templates.view','Шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['templates.delete','Изтриване на шаблони'],['settings.view','Настройки'],['users.view','Потребители'],['teams.view','Екипи']].map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={teamActions[key] !== false} onChange={(e) => setTeamActions((v) => ({ ...v, [key]: e.target.checked }))} />{label}</label>)}</div></div>
-      <div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => { setDialogOpen(false); setEditing(null); }}>Отказ</button><button className="btn btn-primary">Запази екипа</button></div>
+      <div className="modal-actions"><button type="button" className="btn btn-light" disabled={saving} onClick={() => { setDialogOpen(false); setEditing(null); }}>Отказ</button><button className="btn btn-primary" disabled={saving}>{saving ? 'Запазване…' : 'Запази екипа'}</button></div>
     </form></section></div>}
   </>;
 }
@@ -808,6 +812,7 @@ export default function App() {
 
   const [user, setUser] = useState(null);
   const [view, setView] = useState('home');
+  const [adminTheme, setAdminTheme] = useState(() => localStorage.getItem('cms-admin-theme') === 'dark' ? 'dark' : 'light');
   const [toast, setToast] = useState('');
   const [pages, setPages] = useState([]);
   const [reviews, setReviews] = useState([]);
@@ -1091,7 +1096,7 @@ export default function App() {
   }
 
   return (
-    <div className="layout">
+    <div className="layout" data-admin-theme={adminTheme}>
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">φ</span>Philosophy CMS
@@ -1137,6 +1142,17 @@ export default function App() {
             Работно пространство / <strong>{nav.find((x) => x[0] === view)?.[2]}</strong>
           </div>
           <div className="top-actions">
+            <button
+              className="icon-button admin-theme-toggle"
+              type="button"
+              title={adminTheme === 'dark' ? 'Включи светла тема' : 'Включи тъмна тема'}
+              aria-label={adminTheme === 'dark' ? 'Включи светла тема' : 'Включи тъмна тема'}
+              onClick={() => setAdminTheme((current) => {
+                const next = current === 'dark' ? 'light' : 'dark';
+                localStorage.setItem('cms-admin-theme', next);
+                return next;
+              })}
+            ><i className={`fa-solid ${adminTheme === 'dark' ? 'fa-sun' : 'fa-moon'}`} /></button>
             {user.permissions?.actions?.['pages.create'] !== false && <button
               className="btn btn-primary btn-small"
               onClick={() => {
