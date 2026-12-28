@@ -1,1 +1,38 @@
-{"pages":[],"templates":[],"themeCss":""}
+{
+  "pages": [],
+  "templates": [
+    {
+      "name": "Философски текст",
+      "markup": "<article>\r\n  <p style=\"color:#73766f;text-align:center\">ТЕКСТОВЕ И ИДЕИ · {{siteName}}</p>\r\n  <h1 style=\"text-align:center\">{{title}}</h1>\r\n  <p style=\"text-align:center;color:#62665f\">{{summary}}</p>\r\n  <hr />\r\n  <div>{{content}}</div>\r\n</article>"
+    }
+  ],
+  "themeCss": "",
+  "site": {
+    "name": "Философия",
+    "description": "",
+    "url": ""
+  },
+  "siteConfig": {
+    "headerTagline": "",
+    "footerText": "Място за текстове и идеи.",
+    "searchEnabled": true,
+    "searchPlaceholder": "Търси в сайта…",
+    "themeSwitcher": true,
+    "defaultTheme": "system",
+    "siteBackgroundLight": "#faf8f3",
+    "siteBackgroundDark": "#121519",
+    "menu": []
+  },
+  "fonts": {
+    "families": [
+      "DM Sans",
+      "Cormorant Garamond",
+      "Manrope",
+      "Arimo",
+      "Lato",
+      "Ubuntu"
+    ],
+    "body": "DM Sans",
+    "heading": "Cormorant Garamond"
+  }
+}
