@@ -127,6 +127,19 @@ test('team settings save section access rules', async () => {
   } finally { sqlite.close(); }
 });
 
+test('editor can withdraw their own pending page review request', async () => {
+  const { env, sqlite } = makeEnv();
+  const editor = { id: 2, name: 'Editor', email: 'editor@example.test', role: 'editor', active: 1 };
+  sqlite.prepare("INSERT INTO users(id,name,email,role) VALUES(2,'Editor','editor@example.test','editor')").run();
+  const pageId = Number(sqlite.prepare("INSERT INTO pages(title,slug,status,author_id) VALUES('Essay','essay','draft',2)").run().lastInsertRowid);
+  sqlite.prepare("INSERT INTO review_requests(page_id,requester_id,status) VALUES(?,2,'pending')").run(pageId);
+  try {
+    const response = await callAs(env, editor, `/pages/${pageId}/review`, 'DELETE');
+    assert.equal(response.status, 200);
+    assert.equal(sqlite.prepare('SELECT status FROM review_requests WHERE page_id=?').get(pageId).status, 'withdrawn');
+  } finally { sqlite.close(); }
+});
+
 test('published page section move rolls back when GitHub rejects the publish', async () => {
   const { env, sqlite } = makeEnv();
   const sectionId = Number(sqlite.prepare("INSERT INTO sections(name) VALUES('Етика')").run().lastInsertRowid);

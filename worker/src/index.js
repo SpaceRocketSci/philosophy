@@ -181,7 +181,7 @@ export async function handle(request, env, actorOverride = null) {
     if(/^\/pages\/\d+$/.test(path))return request.method==='GET'?'pages.view':request.method==='PUT'?'pages.edit':request.method==='DELETE'?'pages.delete':null;
     if(/^\/pages\/\d+\/section$/.test(path))return 'sections.move-pages';
     if(/^\/pages\/\d+\/comments$/.test(path))return request.method==='GET'?'comments.view':request.method==='POST'?'comments.create':null;
-    if(/^\/pages\/\d+\/review$/.test(path))return 'reviews.submit';
+    if(/^\/pages\/\d+\/review$/.test(path))return request.method==='DELETE'?'reviews.withdraw':'reviews.submit';
     if(path==='/reviews')return 'reviews.view';if(/^\/reviews\/\d+$/.test(path))return 'reviews.decide';
     if(path==='/chat')return request.method==='GET'?'chat.view':'chat.send';
     if(path==='/media')return request.method==='GET'?'media.view':'media.upload';if(path.startsWith('/media/'))return 'media.delete';
@@ -300,6 +300,14 @@ export async function handle(request, env, actorOverride = null) {
     }
   }
   const reviewPage=path.match(/^\/pages\/(\d+)\/review$/);
+  if(reviewPage&&request.method==='DELETE'){
+    if(user.role!=='editor')return reply({error:'Само редакторът, изпратил страницата, може да оттегли заявката.'},403);
+    const pageId=Number(reviewPage[1]),page=await first(env,'SELECT * FROM pages WHERE id=?',pageId);if(!page||!await canEditPage(page))return reply({error:'Нямаш достъп до тази страница.'},403);
+    const review=await first(env,"SELECT * FROM review_requests WHERE page_id=? AND requester_id=? AND status='pending' ORDER BY updated_at DESC,id DESC LIMIT 1",pageId,user.id);
+    if(!review)return reply({error:'Няма чакаща твоя заявка за тази страница.'},409);
+    await run(env,"UPDATE review_requests SET status='withdrawn',note='Оттеглена от редактора',updated_at=CURRENT_TIMESTAMP WHERE id=?",review.id);
+    return reply({ok:true,status:'withdrawn'});
+  }
   if(reviewPage&&request.method==='POST'){if(user.role!=='editor')return reply({error:'Нямаш права.'},403);const id=Number(reviewPage[1]),page=await first(env,'SELECT * FROM pages WHERE id=?',id);if(!page||!await canEditPage(page))return reply({error:'Нямаш достъп до тази страница.'},404);const prior=await first(env,"SELECT id FROM review_requests WHERE page_id=? AND status='pending'",id);if(prior){await run(env,'UPDATE review_requests SET requester_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',user.id,prior.id);return reply(await first(env,'SELECT * FROM review_requests WHERE id=?',prior.id))}const result=await run(env,'INSERT INTO review_requests(page_id,requester_id) VALUES(?,?)',id,user.id);return reply(await first(env,'SELECT * FROM review_requests WHERE id=?',result.meta.last_row_id))}
   if(path==='/reviews'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,"SELECT r.*,p.title page_title,p.slug,p.summary,p.content,u.name requester FROM review_requests r JOIN pages p ON p.id=r.page_id JOIN users u ON u.id=r.requester_id ORDER BY CASE r.status WHEN 'pending' THEN 0 ELSE 1 END,r.updated_at DESC"))}
   const reviewMatch=path.match(/^\/reviews\/(\d+)$/);

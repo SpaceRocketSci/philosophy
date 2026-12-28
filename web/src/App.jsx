@@ -45,7 +45,7 @@ function Empty({ title, text }) {
   );
 }
 
-function PageRows({ pages, open, comments, remove, isAdmin }) {
+function PageRows({ pages, open, comments, remove, isAdmin, withdrawReview }) {
   return pages.length ? (
     <div className="page-list">
       {pages.map((p) => (
@@ -61,6 +61,7 @@ function PageRows({ pages, open, comments, remove, isAdmin }) {
             </small>
           </div>
           {p.review_status === 'pending' && <span className="badge draft">Чака одобрение</span>}
+          {p.review_status === 'withdrawn' && <span className="badge">Оттеглена</span>}
           <span className={`badge ${p.status}`}>
             {p.status === 'published' ? 'Публикувана' : 'Чернова'}
           </span>
@@ -70,6 +71,7 @@ function PageRows({ pages, open, comments, remove, isAdmin }) {
           <button className="icon-button" title="Редактирай" onClick={() => open(p)}>
             <i className="fa-solid fa-pen" />
           </button>
+          {p.review_status === 'pending' && withdrawReview && <button className="btn btn-light btn-small" onClick={() => withdrawReview(p)}>Оттегли заявката</button>}
           {isAdmin && (
             <button className="icon-button" title="Изтрий" onClick={() => remove(p.id)}>
               <i className="fa-solid fa-trash" />
@@ -1164,6 +1166,15 @@ export default function App() {
     } catch (error) { flash(error.message); }
   }
 
+  async function withdrawReview(page) {
+    if (!confirm(`Да оттегля ли заявката за одобрение на „${page.title}“? Страницата ще остане чернова.`)) return;
+    try {
+      await api(`/pages/${page.id}/review`, { method: 'DELETE' });
+      await loadPages();
+      flash('Заявката е оттеглена. Страницата остава чернова.');
+    } catch (error) { flash(error.message); }
+  }
+
   async function decision(r, status) {
     const note =
       prompt(status === 'approved' ? 'Коментар за редактора (по избор):' : 'Какви промени са нужни?') || '';
@@ -1418,6 +1429,7 @@ export default function App() {
                     comments={openComments}
                     remove={() => {}}
                     isAdmin={false}
+                    withdrawReview={withdrawReview}
                   />
                 </section>
               )}
