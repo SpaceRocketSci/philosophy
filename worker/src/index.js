@@ -100,7 +100,7 @@ async function github(request, env, path, init = {}) {
   const [owner, repo] = String(env.GITHUB_REPOSITORY || '').split('/');
   if (!env.GITHUB_TOKEN || !owner || !repo) throw new Error('Cloudflare Worker secrets GITHUB_TOKEN and GITHUB_REPOSITORY are required.');
   const url = `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${path.split('/').map(encodeURIComponent).join('/')}`;
-  const response = await fetch(url, { ...init, headers: { Authorization:`Bearer ${env.GITHUB_TOKEN}`, Accept:'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28', ...(init.body ? {'Content-Type':'application/json'} : {}), ...init.headers } });
+  const response = await fetch(url, { ...init, headers: { Authorization:`Bearer ${env.GITHUB_TOKEN}`, Accept:'application/vnd.github+json', 'X-GitHub-Api-Version':'2022-11-28', 'User-Agent':'philosophy-cms-worker', ...(init.body ? {'Content-Type':'application/json'} : {}), ...init.headers } });
   return response;
 }
 

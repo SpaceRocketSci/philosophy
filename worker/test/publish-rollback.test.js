@@ -43,7 +43,7 @@ function makeEnv() {
 function githubMock({ denied = false } = {}) {
   const calls = [];
   const fetch = async (url, init = {}) => {
-    calls.push({ url: String(url), method: init.method || 'GET' });
+    calls.push({ url: String(url), method: init.method || 'GET', headers: init.headers || {} });
     if (denied) return Response.json({ message: 'Resource not accessible by integration' }, { status: 403 });
     if (!init.method || init.method === 'GET') return Response.json({ sha: 'old-sha', encoding: 'base64', content: Buffer.from('{}').toString('base64') });
     return Response.json({ content: { sha: 'new-sha' } });
@@ -80,6 +80,7 @@ test('a published page is deleted after GitHub accepts the updated content', asy
     assert.equal(response.status, 200);
     assert.equal(sqlite.prepare('SELECT id FROM pages WHERE id=?').get(pageId), undefined);
     assert.equal(mocked.calls.filter((item) => item.method === 'PUT').length, 1);
+    assert.ok(mocked.calls.every((item) => item.headers['User-Agent'] === 'philosophy-cms-worker'));
   } finally { globalThis.fetch = previousFetch; sqlite.close(); }
 });
 
