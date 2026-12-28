@@ -249,6 +249,8 @@ function UsersPanel({ flash, actor }) {
   const [editingName, setEditingName] = useState('');
   const [rightsUser, setRightsUser] = useState(null);
   const [rightsRole, setRightsRole] = useState('editor');
+  const [selectedUserIds, setSelectedUserIds] = useState([]);
+  const [bulkOpen, setBulkOpen] = useState(false);
   const [rightValues, setRightValues] = useState({ actions: {}, restrictPages: false, visiblePageIds: [] });
   const [availablePages, setAvailablePages] = useState([]);
   const rightsList = [['dashboard.view','Табло'],['pages.view','Виждане на страници'],['pages.create','Създаване на страници'],['pages.edit','Редакция на страници'],['pages.rename','Преименуване на страници'],['pages.delete','Изтриване на страници'],['comments.view','Преглед на коментари'],['comments.create','Добавяне на коментари'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Преглед на чата'],['chat.send','Изпращане в чата'],['chat.create','Създаване на канали/форум'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['media.delete','Изтриване на файлове'],['fonts.view','Преглед на шрифтове'],['fonts.edit','Промяна на шрифтове'],['site-config.view','Преглед на структурата'],['site-config.edit','Промяна на структурата'],['themes.view','Преглед на теми'],['themes.create','Създаване на теми'],['themes.edit','Редакция на теми'],['themes.delete','Изтриване на теми'],['templates.view','Преглед на шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['settings.view','Преглед на настройки'],['settings.edit','Промяна на настройки'],['users.view','Преглед на потребители'],['users.create','Създаване на потребители'],['users.edit','Управление на потребители'],['users.delete','Изтриване на потребители'],['users.permissions','Управление на права'],['teams.view','Преглед на екипи'],['teams.create','Създаване на екипи'],['teams.edit','Редакция на екипи'],['teams.delete','Изтриване на екипи'],['sections.view','Преглед на секции'],['sections.create','Създаване на секции'],['sections.edit','Редакция на секции'],['sections.rename','Преименуване на секции'],['sections.delete','Изтриване на секции'],['sections.move-pages','Преместване на страници между секции']];
@@ -322,6 +324,29 @@ function UsersPanel({ flash, actor }) {
     try { await api(`/users/${rightsUser.id}/permissions`, { method: 'PUT', body: { ...rightValues, role: rightsRole } }); setUsers(await api('/users')); setRightsUser(null); flash('Ролята и правата са запазени.'); }
     catch (err) { flash(err.message); }
   }
+  const manageableUsers = users.filter((u) => u.role !== 'owner' && (actor.role === 'owner' || u.role === 'editor'));
+  function toggleSelectedUser(id) {
+    setSelectedUserIds((current) => current.includes(id) ? current.filter((value) => value !== id) : [...current, id]);
+  }
+  async function openBulkEditor() {
+    try {
+      setAvailablePages(await api('/pages'));
+      setRightsRole('editor');
+      setRightValues({ actions: {}, restrictPages: false, visiblePageIds: [] });
+      setBulkOpen(true);
+    } catch (error) { flash(error.message); }
+  }
+  async function saveBulkRights(event) {
+    event.preventDefault();
+    try {
+      const { actions, restrictPages, visiblePageIds } = rightValues;
+      await api('/users/bulk-permissions', { method: 'POST', body: { userIds: selectedUserIds, role: rightsRole, permissions: { actions, restrictPages, visiblePageIds } } });
+      setUsers(await api('/users'));
+      setSelectedUserIds([]);
+      setBulkOpen(false);
+      flash(`Ролята и правата са зададени за ${selectedUserIds.length} потребители.`);
+    } catch (error) { flash(error.message); }
+  }
   async function removeUser(u) {
     if (!confirm(`Да изтрия ли профила на ${u.name}? Това ще премахне CMS достъпа и свързаната му история.`)) return;
     try { await api(`/users/${u.id}`, { method: 'DELETE' }); setUsers(await api('/users')); flash('Потребителят е изтрит от CMS.'); }
@@ -339,9 +364,11 @@ function UsersPanel({ flash, actor }) {
           </button>
         }
       />
+      {manageableUsers.length > 0 && <div className="user-bulk-toolbar"><label><input type="checkbox" checked={manageableUsers.length > 0 && manageableUsers.every((u) => selectedUserIds.includes(u.id))} onChange={(event) => setSelectedUserIds(event.target.checked ? manageableUsers.map((u) => u.id) : [])} />Избери всички достъпни профили</label><span>{selectedUserIds.length ? `Избрани: ${selectedUserIds.length}` : 'Маркирай няколко профила, за да зададеш роля и права наведнъж.'}</span>{selectedUserIds.length > 0 && <button className="btn btn-primary btn-small" onClick={openBulkEditor}>Роля и права за избраните</button>}</div>}
       <section className="panel">
         {users.map((u) => (
           <div className="template-card" key={u.id}>
+            {u.role !== 'owner' && (actor.role === 'owner' || u.role === 'editor') && <label className="user-select-check" title={`Избери ${u.name}`}><input type="checkbox" checked={selectedUserIds.includes(u.id)} onChange={() => toggleSelectedUser(u.id)} /></label>}
             <div>
               <h3>{u.name}</h3>
               <p>
@@ -392,6 +419,7 @@ function UsersPanel({ flash, actor }) {
         {rightValues.restrictPages && <div className="team-choice-list">{availablePages.map((page) => <label className="team-choice" key={page.id}><input type="checkbox" checked={rightValues.visiblePageIds.includes(page.id)} onChange={(e) => setRightValues((v) => ({ ...v, visiblePageIds: e.target.checked ? [...v.visiblePageIds, page.id] : v.visiblePageIds.filter((id) => id !== page.id) }))} />{page.title}</label>)}</div>}
         <div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => setRightsUser(null)}>Отказ</button><button className="btn btn-primary">Запази правата</button></div>
       </form></section></div>}
+      {bulkOpen && <div className="modal-backdrop"><section className="modal code-modal"><form onSubmit={saveBulkRights}><h2>Профил за {selectedUserIds.length} потребители</h2><p className="sub">Една роля и един набор от права ще се приложат към всички маркирани профили.</p><div className="field"><label>Роля</label><select value={rightsRole} onChange={(event) => setRightsRole(event.target.value)}><option value="editor">Редактор</option>{actor.role === 'owner' && <option value="admin">Администратор</option>}</select></div><div className="rights-grid">{rightsList.map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={rightValues.actions[key] !== false} onChange={(event) => setRightValues((value) => ({ ...value, actions: { ...value.actions, [key]: event.target.checked } }))} />{label}</label>)}</div><div className="field"><label className="team-choice"><input type="checkbox" checked={rightValues.restrictPages} onChange={(event) => setRightValues((value) => ({ ...value, restrictPages: event.target.checked }))} />Ограничи до избрани страници</label></div>{rightValues.restrictPages && <div className="team-choice-list">{availablePages.map((page) => <label className="team-choice" key={page.id}><input type="checkbox" checked={rightValues.visiblePageIds.includes(page.id)} onChange={(event) => setRightValues((value) => ({ ...value, visiblePageIds: event.target.checked ? [...value.visiblePageIds, page.id] : value.visiblePageIds.filter((id) => id !== page.id) }))} />{page.title}</label>)}</div>}<div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => setBulkOpen(false)}>Отказ</button><button className="btn btn-primary">Приложи към {selectedUserIds.length}</button></div></form></section></div>}
     </>
   );
 }
