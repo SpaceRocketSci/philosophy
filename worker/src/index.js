@@ -1,4 +1,4 @@
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from 'jose';
 import sanitizeHtml from 'sanitize-html';
 
 const jwks = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
@@ -74,6 +74,24 @@ async function identity(request, env) {
     if (!user.firebase_uid) await run(env, 'UPDATE users SET firebase_uid=? WHERE id=? AND firebase_uid IS NULL', payload.sub, user.id);
     return user;
   } catch { return null; }
+}
+
+async function firebaseAdminCall(env, action, body) {
+  if (!env.FIREBASE_SERVICE_ACCOUNT_JSON || !env.FIREBASE_API_KEY) throw new Error('Изтриването от Firebase изисква конфигуриран Worker secret FIREBASE_SERVICE_ACCOUNT_JSON.');
+  let account;
+  try { account = JSON.parse(env.FIREBASE_SERVICE_ACCOUNT_JSON); } catch { throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON не съдържа валиден JSON.'); }
+  const tokenUrl=account.token_uri||'https://oauth2.googleapis.com/token',now=Math.floor(Date.now()/1000),privateKey=await importPKCS8(account.private_key,'RS256');
+  const assertion=await new SignJWT({scope:'https://www.googleapis.com/auth/cloud-platform'}).setProtectedHeader({alg:'RS256',typ:'JWT'}).setIssuer(account.client_email).setAudience(tokenUrl).setIssuedAt(now).setExpirationTime(now+3600).sign(privateKey);
+  const tokenResponse=await fetch(tokenUrl,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'urn:ietf:params:oauth:grant-type:jwt-bearer',assertion})});
+  const tokenData=await tokenResponse.json().catch(()=>({}));if(!tokenResponse.ok||!tokenData.access_token)throw new Error(`Google отказа Firebase Admin достъп (${tokenResponse.status}).`);
+  const response=await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(env.FIREBASE_PROJECT_ID)}/accounts${action}?key=${encodeURIComponent(env.FIREBASE_API_KEY)}`,{method:'POST',headers:{Authorization:`Bearer ${tokenData.access_token}`,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const result=await response.json().catch(()=>({}));if(!response.ok)throw new Error(result.error?.message||`Firebase върна HTTP ${response.status}.`);return result;
+}
+
+async function deleteFirebaseUser(env, user) {
+  let localId=user.firebase_uid;
+  if(!localId){const lookup=await firebaseAdminCall(env,':lookup',{email:[user.email]});localId=lookup.users?.[0]?.localId;}
+  if(localId)await firebaseAdminCall(env,':delete',{localId});
 }
 
 async function github(request, env, path, init = {}) {
@@ -191,8 +209,13 @@ async function handle(request, env) {
   const comments=path.match(/^\/pages\/(\d+)\/comments$/);if(comments){const id=Number(comments[1]),page=await first(env,'SELECT * FROM pages WHERE id=?',id);if(!page)return reply({error:'Страницата не е намерена.'},404);const access=await teamPageAccess(id);if(!await canViewPage(page)||(!owns(user,page)&&!access?.can_comment))return reply({error:'Нямаш достъп.'},403);if(request.method==='GET')return reply(await rows(env,'SELECT c.*,u.name author,u.role FROM page_comments c JOIN users u ON u.id=c.user_id WHERE c.page_id=? ORDER BY c.created_at',id));if(request.method==='POST'){const body=text((await request.json()).body,3000);if(!body)return reply({error:'Коментарът е празен.'},400);const result=await run(env,'INSERT INTO page_comments(page_id,user_id,body) VALUES(?,?,?)',id,user.id,body);return reply(await first(env,'SELECT c.*,u.name author,u.role FROM page_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?',result.meta.last_row_id))}}
   if(path==='/chat'){if(request.method==='GET')return reply(await rows(env,'SELECT c.*,u.name author,u.role FROM chat_messages c JOIN users u ON u.id=c.user_id ORDER BY c.id DESC LIMIT 100').then(items=>items.reverse()));if(request.method==='POST'){const body=text((await request.json()).body,3000);if(!body)return reply({error:'Съобщението е празно.'},400);const result=await run(env,'INSERT INTO chat_messages(user_id,body) VALUES(?,?)',user.id,body);return reply(await first(env,'SELECT c.*,u.name author,u.role FROM chat_messages c JOIN users u ON u.id=c.user_id WHERE c.id=?',result.meta.last_row_id))}}
   if(path==='/users'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT id,name,email,role,active,created_at FROM users ORDER BY created_at DESC'))}
-  if(path==='/users'&&request.method==='POST'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const body=await request.json(),name=text(body.name,100),email=text(body.email,254).toLowerCase(),role=text(body.role,20);if(!name||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!['admin','editor'].includes(role)||(user.role==='admin'&&role!=='editor'))return reply({error:'Провери името, имейла и ролята.'},400);try{const result=await run(env,'INSERT INTO users(name,email,role) VALUES(?,?,?)',name,email,role);return reply(safeUser(await first(env,'SELECT * FROM users WHERE id=?',result.meta.last_row_id)))}catch{return reply({error:'Вече има профил с този имейл.'},409)}}
-  const userMatch=path.match(/^\/users\/(\d+)$/);if(userMatch){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(userMatch[1]),target=await first(env,'SELECT * FROM users WHERE id=?',id);if(!target)return reply({error:'Профилът не е намерен.'},404);if(target.role==='owner'||(user.role==='admin'&&target.role!=='editor')||id===user.id)return reply({error:'Тази промяна не е разрешена.'},403);if(request.method==='PATCH'){await run(env,'UPDATE users SET active=? WHERE id=?',(await request.json()).active?1:0,id);return reply({ok:true})}if(request.method==='DELETE'){await run(env,'UPDATE teams SET created_by=? WHERE created_by=?',user.id,id);await run(env,'UPDATE pages SET author_id=NULL WHERE author_id=?',id);await run(env,'UPDATE review_requests SET reviewer_id=NULL WHERE reviewer_id=?',id);await run(env,'DELETE FROM review_requests WHERE requester_id=?',id);await run(env,'DELETE FROM page_comments WHERE user_id=?',id);await run(env,'DELETE FROM chat_messages WHERE user_id=?',id);await run(env,'DELETE FROM page_drafts WHERE user_id=?',id);await run(env,"DELETE FROM access_overrides WHERE subject_type='user' AND subject_id=?",id);await run(env,'DELETE FROM users WHERE id=?',id);return reply({ok:true})}}
+  if(path==='/users'&&request.method==='POST'){
+    if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);
+    const body=await request.json(),name=text(body.name,100),email=text(body.email,254).toLowerCase(),role=text(body.role,20);
+    if(!name||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!['admin','editor'].includes(role)||(user.role==='admin'&&role!=='editor'))return reply({error:'Провери името, имейла и ролята.'},400);
+    try {const result=await run(env,'INSERT INTO users(name,email,role) VALUES(?,?,?)',name,email,role);return reply(safeUser(await first(env,'SELECT * FROM users WHERE id=?',result.meta.last_row_id)))}catch{return reply({error:'Вече има профил с този имейл.'},409)}
+  }
+  const userMatch=path.match(/^\/users\/(\d+)$/);if(userMatch){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(userMatch[1]),target=await first(env,'SELECT * FROM users WHERE id=?',id);if(!target)return reply({error:'Профилът не е намерен.'},404);if(target.role==='owner'||(user.role==='admin'&&target.role!=='editor')||id===user.id)return reply({error:'Тази промяна не е разрешена.'},403);if(request.method==='PATCH'){await run(env,'UPDATE users SET active=? WHERE id=?',(await request.json()).active?1:0,id);return reply({ok:true})}if(request.method==='DELETE'){try{await deleteFirebaseUser(env,target)}catch(error){return reply({error:`Firebase акаунтът не беше изтрит; CMS профилът е запазен. ${error.message}`},502)}await run(env,'UPDATE teams SET created_by=? WHERE created_by=?',user.id,id);await run(env,'UPDATE pages SET author_id=NULL WHERE author_id=?',id);await run(env,'UPDATE review_requests SET reviewer_id=NULL WHERE reviewer_id=?',id);await run(env,'DELETE FROM review_requests WHERE requester_id=?',id);await run(env,'DELETE FROM page_comments WHERE user_id=?',id);await run(env,'DELETE FROM chat_messages WHERE user_id=?',id);await run(env,'DELETE FROM page_drafts WHERE user_id=?',id);await run(env,"DELETE FROM access_overrides WHERE subject_type='user' AND subject_id=?",id);await run(env,'DELETE FROM users WHERE id=?',id);return reply({ok:true})}}
   if(path==='/teams'&&(request.method==='GET'||request.method==='POST')){
     if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);
     if(request.method==='GET'){

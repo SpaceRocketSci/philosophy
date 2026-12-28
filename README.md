@@ -11,10 +11,11 @@
 4. След като `database_id` е зададен и deployment credentials са налични, push към `main` задейства `.github/workflows/worker.yml`. Workflow-ът прилага D1 миграциите и `wrangler deploy` създава Worker `philosophy-cms-api` в Cloudflare, ако още не съществува.
 5. Задай `OWNER_EMAIL` в настройките на Worker-а, ако още не е зададен. `OWNER_NAME` е по избор. GitHub token-ът се синхронизира от Actions secret `CMS_GITHUB_TOKEN` при deployment и не се въвежда ръчно в Cloudflare.
 6. API адресът е зададен в `web/.env.production` и се включва автоматично във Vite build-а; не е нужна GitHub Actions variable `VITE_API_URL`. Избери **Settings → Pages → Build and deployment → GitHub Actions**. Комитът на `web/public/content.json`, направен от Worker с fine-grained token, задейства ново Pages публикуване.
+7. За изтриване на Firebase Authentication акаунти от CMS създай Google Cloud service account в проекта `philosophy-9ecf3`, дай му ролята **Identity Toolkit Admin**, генерирай JSON key и добави целия JSON в Cloudflare Worker secret `FIREBASE_SERVICE_ACCOUNT_JSON` с `npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON --config worker/wrangler.toml`. Не commit-вай JSON key файла. Това е нужно за администраторско изтриване на чужд акаунт; Firebase настройката **Enable delete** сама по себе си разрешава само self-service изтриване.
 
 ## Редакторски акаунти
 
-В CMS панела **Потребители** добави име, имейл и роля. Панелът създава акаунта във Firebase Authentication, записва CMS профила и изпраща Firebase имейл за задаване на парола. Ако акаунтът вече съществува във Firebase, панелът добавя CMS профила и изпраща reset линк. За да работи това, включи **Authentication → Sign-in method → Email/Password** във Firebase. Само имейлът, зададен за `OWNER_EMAIL`, получава началната роля `owner`.
+Във Firebase включи **Authentication → Settings → User actions → Enable create (sign-up)**, както и **Authentication → Sign-in method → Email/Password**. В CMS панела **Потребители** добави име, имейл и роля. Панелът създава Firebase акаунта, записва CMS профила и изпраща Firebase имейл за задаване на парола. Firebase акаунтът сам по себе си не дава CMS достъп без активен CMS профил. Само имейлът, зададен за `OWNER_EMAIL`, получава началната роля `owner`.
 
 ## Локална разработка
 

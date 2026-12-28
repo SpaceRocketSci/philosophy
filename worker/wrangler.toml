@@ -5,6 +5,7 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 FIREBASE_PROJECT_ID = "philosophy-9ecf3"
+FIREBASE_API_KEY = "AIzaSyAuzt7jLCdIjWJGBlZNz3PPxixh7HGlnJU"
 GITHUB_REPOSITORY = "SpaceRocketSci/philosophy"
 GITHUB_BRANCH = "main"
 CMS_ORIGIN = "https://spacerocketsci.github.io"

@@ -243,12 +243,8 @@ function UsersPanel({ flash, actor }) {
       } catch (authError) {
         if (authError.code !== 'auth/email-already-in-use') throw authError;
       }
-      try {
-        await api('/users', { method: 'POST', body });
-      } catch (cmsError) {
-        if (newlyCreatedAuthUser) await deleteUser(newlyCreatedAuthUser).catch(() => {});
-        throw cmsError;
-      }
+      try { await api('/users', { method: 'POST', body }); }
+      catch (cmsError) { if (newlyCreatedAuthUser) await deleteUser(newlyCreatedAuthUser).catch(() => {}); throw cmsError; }
       setForm(false);
       api('/users').then(setUsers).catch((refreshError) => flash(refreshError.message));
       try { await sendPasswordResetEmail(firebaseAuth, body.email); flash('Създадохме профила във Firebase и CMS. Изпратихме имейл за задаване на парола.'); }
