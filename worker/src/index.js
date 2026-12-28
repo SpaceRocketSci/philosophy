@@ -183,7 +183,8 @@ export async function handle(request, env, actorOverride = null) {
     if(/^\/pages\/\d+\/comments$/.test(path))return request.method==='GET'?'comments.view':request.method==='POST'?'comments.create':null;
     if(/^\/pages\/\d+\/review$/.test(path))return request.method==='DELETE'?'reviews.withdraw':'reviews.submit';
     if(path==='/reviews')return 'reviews.view';if(/^\/reviews\/\d+$/.test(path))return 'reviews.decide';
-    if(path==='/chat'||path==='/chat/conversations'||path==='/chat/messages'||/^\/chat\/conversations\/\d+\/threads$/.test(path))return request.method==='GET'?'chat.view':path==='/chat/conversations'?'chat.create':'chat.send';
+    if(path==='/chat/conversations')return request.method==='GET'?'chat.view':null;
+    if(path==='/chat'||path==='/chat/messages'||/^\/chat\/conversations\/\d+\/(threads|access)$/.test(path))return request.method==='GET'?'chat.view':path.endsWith('/access')?'chat.create':'chat.send';
     if(path==='/media')return request.method==='GET'?'media.view':'media.upload';if(path.startsWith('/media/'))return 'media.delete';
     if(path==='/fonts')return request.method==='GET'?'fonts.view':'fonts.edit';
     if(path==='/site-config')return request.method==='GET'?'site-config.view':'site-config.edit';
@@ -203,7 +204,19 @@ export async function handle(request, env, actorOverride = null) {
   const canViewPage=async page=>{if(user.role==='owner')return true;if(userPermissions.restrictPages&&!(userPermissions.visiblePageIds||[]).includes(page.id))return false;if(user.role==='admin'||page.author_id===user.id)return true;return Boolean(await teamPageAccess(page.id)||await teamSectionAccess(page.section_id))};
   const canEditPage=async page=>{if(user.role==='owner')return true;if(userPermissions.restrictPages&&!(userPermissions.visiblePageIds||[]).includes(page.id))return false;if(userPermissions.actions?.['pages.edit']===false)return false;if(user.role==='admin'||page.author_id===user.id)return true;const pageAccess=await teamPageAccess(page.id),sectionAccess=await teamSectionAccess(page.section_id);return Boolean(pageAccess?.can_edit||sectionAccess?.can_edit)};
   const canCommentPage=async page=>{const pageAccess=await teamPageAccess(page.id),sectionAccess=await teamSectionAccess(page.section_id);return Boolean(pageAccess?.can_comment||sectionAccess?.can_comment)};
-  const canUseConversation=async conversation=>conversation?.type!=='dm'||!!await first(env,'SELECT 1 FROM conversation_members WHERE conversation_id=? AND user_id=?',conversation.id,user.id);
+  const conversationAccessMatch=async(conversation,permission)=>first(env,`SELECT 1 FROM conversation_access ca LEFT JOIN team_members tm ON ca.subject_type='team' AND tm.team_id=ca.subject_id WHERE ca.conversation_id=? AND ca.${permission}=1 AND ((ca.subject_type='user' AND ca.subject_id=?) OR (ca.subject_type='team' AND tm.user_id=?)) LIMIT 1`,conversation.id,user.id,user.id);
+  const canUseConversation=async conversation=>{
+    if(!conversation)return false;
+    if(conversation.type==='dm')return !!await first(env,'SELECT 1 FROM conversation_members WHERE conversation_id=? AND user_id=?',conversation.id,user.id);
+    if(user.role==='owner'||user.role==='admin')return true;
+    if(conversation.access_mode!=='restricted')return true;
+    return !!await conversationAccessMatch(conversation,'can_view');
+  };
+  const canSendInConversation=async conversation=>{
+    if(!await canUseConversation(conversation))return false;
+    if(user.role==='owner'||user.role==='admin'||conversation.type==='dm'||conversation.access_mode!=='restricted')return true;
+    return !!await conversationAccessMatch(conversation,'can_send');
+  };
   const safeChatMessage=message=>({...message,attachments:(()=>{try{return JSON.parse(message.attachments||'[]')}catch{return []}})()});
 
   if(path==='/overview'&&request.method==='GET'){
@@ -328,28 +341,44 @@ export async function handle(request, env, actorOverride = null) {
   }
   const comments=path.match(/^\/pages\/(\d+)\/comments$/);if(comments){const id=Number(comments[1]),page=await first(env,'SELECT * FROM pages WHERE id=?',id);if(!page)return reply({error:'Страницата не е намерена.'},404);const canComment=await canCommentPage(page);if(!await canViewPage(page)||(!owns(user,page)&&!canComment))return reply({error:'Нямаш достъп.'},403);if(request.method==='GET')return reply(await rows(env,'SELECT c.*,u.name author,u.role FROM page_comments c JOIN users u ON u.id=c.user_id WHERE c.page_id=? ORDER BY c.created_at',id));if(request.method==='POST'){const body=text((await request.json()).body,3000);if(!body)return reply({error:'Коментарът е празен.'},400);const result=await run(env,'INSERT INTO page_comments(page_id,user_id,body) VALUES(?,?,?)',id,user.id,body);return reply(await first(env,'SELECT c.*,u.name author,u.role FROM page_comments c JOIN users u ON u.id=c.user_id WHERE c.id=?',result.meta.last_row_id))}}
   if(path==='/chat/conversations'&&request.method==='GET'){
-    const conversations=await rows(env,`SELECT c.id,c.name,c.type,c.created_at,c.updated_at,(SELECT m.id FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) last_message_id,(SELECT m.body FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) last_message,(SELECT m.user_id FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) last_author_id FROM conversations c WHERE c.type!='dm' OR EXISTS(SELECT 1 FROM conversation_members cm WHERE cm.conversation_id=c.id AND cm.user_id=?) ORDER BY CASE c.type WHEN 'channel' THEN 0 WHEN 'forum' THEN 1 ELSE 2 END,c.name`,user.id);
+    let conversations=await rows(env,`SELECT c.id,c.name,c.type,c.access_mode,c.created_at,c.updated_at,(SELECT m.id FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) last_message_id,(SELECT m.body FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) last_message,(SELECT m.user_id FROM chat_messages m WHERE m.conversation_id=c.id ORDER BY m.id DESC LIMIT 1) last_author_id FROM conversations c ORDER BY CASE c.type WHEN 'channel' THEN 0 WHEN 'forum' THEN 1 ELSE 2 END,c.name`);
+    conversations=await Promise.all(conversations.map(async conversation=>{if(!await canUseConversation(conversation))return null;conversation.can_send=await canSendInConversation(conversation)?1:0;return conversation}));conversations=conversations.filter(Boolean);
     for(const conversation of conversations)if(conversation.type==='dm'){const peer=await first(env,'SELECT u.id,u.name FROM conversation_members cm JOIN users u ON u.id=cm.user_id WHERE cm.conversation_id=? AND cm.user_id<>? LIMIT 1',conversation.id,user.id);conversation.peerId=peer?.id;conversation.displayName=peer?.name||'Личен чат'}else conversation.displayName=conversation.name;
     return reply({conversations,users:await rows(env,'SELECT id,name,email,role FROM users WHERE active=1 AND id<>? ORDER BY name',user.id)});
   }
   if(path==='/chat/conversations'&&request.method==='POST'){
     const body=await request.json(),type=text(body.type,20);
     if(type==='dm'){
+      if(!await permitted('chat.send'))return reply({error:'Нямаш право да започваш лични чатове.'},403);
       const peerId=Number(body.userId),peer=await first(env,'SELECT id,active FROM users WHERE id=?',peerId);if(!peer||!peer.active||peerId===user.id)return reply({error:'Избери активен потребител за личния чат.'},400);
       const directKey=[user.id,peerId].sort((a,b)=>a-b).join(':');let conversation=await first(env,"SELECT * FROM conversations WHERE type='dm' AND direct_key=?",directKey);
       if(!conversation){const inserted=await run(env,"INSERT INTO conversations(name,type,direct_key,created_by) VALUES('Личен чат','dm',?,?)",directKey,user.id);conversation=await first(env,'SELECT * FROM conversations WHERE id=?',inserted.meta.last_row_id);await run(env,'INSERT OR IGNORE INTO conversation_members(conversation_id,user_id) VALUES(?,?)',conversation.id,user.id);await run(env,'INSERT OR IGNORE INTO conversation_members(conversation_id,user_id) VALUES(?,?)',conversation.id,peerId)}
       return reply({id:conversation.id,type:conversation.type,displayName:peer.name,peerId});
     }
     if(!['channel','forum'].includes(type)||!requireRole('owner','admin'))return reply({error:'Само собственик или администратор може да създава канали и форуми.'},403);
+    if(!await permitted('chat.create'))return reply({error:'Нямаш право да създаваш канали и форуми.'},403);
     const name=text(body.name,100);if(!name)return reply({error:'Въведи име на разговора.'},400);
     const result=await run(env,'INSERT INTO conversations(name,type,created_by) VALUES(?,?,?)',name,type,user.id);
     return reply(await first(env,'SELECT id,name,type,created_at FROM conversations WHERE id=?',result.meta.last_row_id));
   }
+  const conversationAccessMatchRoute=path.match(/^\/chat\/conversations\/(\d+)\/access$/);
+  if(conversationAccessMatchRoute){
+    if(!requireRole('owner','admin'))return reply({error:'Само собственик или администратор може да променя достъпа до канал.'},403);
+    const conversation=await first(env,'SELECT id,type,access_mode FROM conversations WHERE id=?',Number(conversationAccessMatchRoute[1]));if(!conversation||conversation.type==='dm')return reply({error:'Каналът или форумът не е намерен.'},404);
+    if(request.method==='GET')return reply({mode:conversation.access_mode,rules:await rows(env,'SELECT subject_type,subject_id,can_view,can_send FROM conversation_access WHERE conversation_id=? ORDER BY subject_type,subject_id',conversation.id),teams:await rows(env,'SELECT id,name FROM teams ORDER BY name'),users:await rows(env,'SELECT id,name,email,role FROM users WHERE active=1 ORDER BY name')});
+    if(request.method==='PUT'){
+      const body=await request.json(),mode=body.mode==='restricted'?'restricted':body.mode==='all'?'all':null,rules=Array.isArray(body.rules)?body.rules:[];if(!mode)return reply({error:'Избери достъп за всички или ограничен достъп.'},400);
+      const clean=[];for(const rule of rules){const subjectType=rule.subjectType,subjectId=Number(rule.subjectId);if(!['team','user'].includes(subjectType)||!Number.isInteger(subjectId)||subjectId<1)return reply({error:'Има невалидна група или потребител.'},400);const valid=subjectType==='team'?await first(env,'SELECT id FROM teams WHERE id=?',subjectId):await first(env,'SELECT id FROM users WHERE id=? AND active=1',subjectId);if(!valid)return reply({error:'Избрана група или потребител вече не съществува.'},400);const canView=rule.canView?1:0,canSend=rule.canSend&&canView?1:0;if(canView||canSend)clean.push({subjectType,subjectId,canView,canSend})}
+      await run(env,'UPDATE conversations SET access_mode=? WHERE id=?',mode,conversation.id);await run(env,'DELETE FROM conversation_access WHERE conversation_id=?',conversation.id);for(const rule of clean)await run(env,'INSERT INTO conversation_access(conversation_id,subject_type,subject_id,can_view,can_send) VALUES(?,?,?,?,?)',conversation.id,rule.subjectType,rule.subjectId,rule.canView,rule.canSend);
+      return reply({ok:true,mode,rules:clean});
+    }
+  }
   const threadConversation=path.match(/^\/chat\/conversations\/(\d+)\/threads$/);
   if(threadConversation){
-    const conversation=await first(env,'SELECT id,type FROM conversations WHERE id=?',Number(threadConversation[1]));if(!conversation)return reply({error:'Разговорът не е намерен.'},404);if(conversation.type!=='forum')return reply({error:'Този разговор не е форум.'},400);
+    const conversation=await first(env,'SELECT id,type,access_mode FROM conversations WHERE id=?',Number(threadConversation[1]));if(!conversation)return reply({error:'Разговорът не е намерен.'},404);if(!await canUseConversation(conversation))return reply({error:'Нямаш достъп до този форум.'},403);if(conversation.type!=='forum')return reply({error:'Този разговор не е форум.'},400);
     if(request.method==='GET')return reply(await rows(env,'SELECT t.*,u.name author,(SELECT COUNT(*) FROM chat_messages m WHERE m.thread_id=t.id) reply_count FROM forum_threads t JOIN users u ON u.id=t.created_by WHERE t.conversation_id=? ORDER BY t.updated_at DESC,t.id DESC',conversation.id));
     if(request.method==='POST'){
+      if(!await canSendInConversation(conversation))return reply({error:'Имаш достъп за преглед, но нямаш право да публикуваш във форума.'},403);
       const body=await request.json(),title=text(body.title,160),message=text(body.body,3000);if(!title||!message)return reply({error:'Въведи заглавие и текст на темата.'},400);
       const result=await run(env,'INSERT INTO forum_threads(conversation_id,created_by,title,body) VALUES(?,?,?,?)',conversation.id,user.id,title,message);await run(env,'UPDATE conversations SET updated_at=CURRENT_TIMESTAMP WHERE id=?',conversation.id);
       return reply(await first(env,'SELECT t.*,u.name author,0 reply_count FROM forum_threads t JOIN users u ON u.id=t.created_by WHERE t.id=?',result.meta.last_row_id));
@@ -357,10 +386,11 @@ export async function handle(request, env, actorOverride = null) {
   }
   if(path==='/chat/messages'){
     const conversationId=Number(url.searchParams.get('conversationId')),threadValue=url.searchParams.get('threadId'),threadId=threadValue?Number(threadValue):null;
-    const conversation=await first(env,'SELECT id,type FROM conversations WHERE id=?',conversationId);if(!conversation)return reply({error:'Разговорът не е намерен.'},404);if(!await canUseConversation(conversation))return reply({error:'Този личен чат не е достъпен за профила ти.'},403);
+    const conversation=await first(env,'SELECT id,type,access_mode FROM conversations WHERE id=?',conversationId);if(!conversation)return reply({error:'Разговорът не е намерен.'},404);if(!await canUseConversation(conversation))return reply({error:'Нямаш достъп до този разговор.'},403);
     if(threadId){const thread=await first(env,'SELECT id FROM forum_threads WHERE id=? AND conversation_id=?',threadId,conversationId);if(conversation.type!=='forum'||!thread)return reply({error:'Форумната тема не е намерена.'},404)}else if(conversation.type==='forum')return reply({error:'Избери форумна тема.'},400);
     if(request.method==='GET')return reply(await rows(env,'SELECT m.*,u.name author,u.role FROM chat_messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=? AND m.thread_id IS ? ORDER BY m.id DESC LIMIT 200',conversationId,threadId).then(items=>items.reverse().map(safeChatMessage)));
     if(request.method==='POST'){
+      if(!await canSendInConversation(conversation))return reply({error:'Имаш достъп за преглед, но нямаш право да изпращаш съобщения в този разговор.'},403);
       const body=await request.json(),message=text(body.body,3000),attachmentIds=Array.isArray(body.attachments)?[...new Set(body.attachments.map(Number).filter(Number.isInteger))].slice(0,5):[];
       if(!message&&!attachmentIds.length)return reply({error:'Напиши съобщение или добави файл.'},400);
       const attachments=[];for(const id of attachmentIds){const file=await first(env,'SELECT id,name,url,size FROM media WHERE id=?',id);if(file)attachments.push(file)}
@@ -370,8 +400,9 @@ export async function handle(request, env, actorOverride = null) {
     }
   }
   if(path==='/chat'){
+    const conversation=await first(env,'SELECT id,type,access_mode FROM conversations WHERE id=1');if(!await canUseConversation(conversation))return reply({error:'Нямаш достъп до общия чат.'},403);
     if(request.method==='GET')return reply(await rows(env,'SELECT m.*,u.name author,u.role FROM chat_messages m JOIN users u ON u.id=m.user_id WHERE m.conversation_id=1 AND m.thread_id IS NULL ORDER BY m.id DESC LIMIT 100',).then(items=>items.reverse().map(safeChatMessage)));
-    if(request.method==='POST'){const body=text((await request.json()).body,3000);if(!body)return reply({error:'Съобщението е празно.'},400);const result=await run(env,"INSERT INTO chat_messages(user_id,body,conversation_id,attachments) VALUES(?,?,1,'[]')",user.id,body);return reply(safeChatMessage(await first(env,'SELECT m.*,u.name author,u.role FROM chat_messages m JOIN users u ON u.id=m.user_id WHERE m.id=?',result.meta.last_row_id)))}
+    if(request.method==='POST'){if(!await canSendInConversation(conversation))return reply({error:'Нямаш право да изпращаш съобщения в този канал.'},403);const body=text((await request.json()).body,3000);if(!body)return reply({error:'Съобщението е празно.'},400);const result=await run(env,"INSERT INTO chat_messages(user_id,body,conversation_id,attachments) VALUES(?,?,1,'[]')",user.id,body);return reply(safeChatMessage(await first(env,'SELECT m.*,u.name author,u.role FROM chat_messages m JOIN users u ON u.id=m.user_id WHERE m.id=?',result.meta.last_row_id)))}
   }
   if(path==='/users'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT id,name,email,role,active,created_at FROM users ORDER BY created_at DESC'))}
   if(path==='/users'&&request.method==='POST'){

@@ -1506,6 +1506,21 @@ h2 { font: 700 28px var(--serif); letter-spacing: -0.8px; margin: 10px 0 8px; }
 .forum-thread-card small { margin-top: 4px; color: var(--muted); font-size: 10px; }
 .forum-thread-card p { margin: 7px 0 0; color: var(--muted); font-size: 11px; line-height: 1.45; white-space: pre-wrap; }
 .forum-thread-card > b { flex: 0 0 auto; color: var(--muted); font-size: 10px; }
+.conversation-readonly-note { margin: 0; padding: 14px; border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; text-align: center; }
+.conversation-access-modal { width: min(760px, 96vw); }
+.conversation-access-modal .sub { margin: -7px 0 15px; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.conversation-access-list { max-height: min(48vh, 470px); overflow: auto; padding: 8px 11px; border: 1px solid var(--line); border-radius: 9px; }
+.conversation-access-heading { display: grid; gap: 3px; padding: 10px 0 6px; border-bottom: 1px solid var(--line); color: var(--ink); font-size: 12px; font-weight: 700; }
+.conversation-access-heading:not(:first-child) { margin-top: 8px; }
+.conversation-access-heading small { color: var(--muted); font-size: 10px; font-weight: 400; }
+.conversation-access-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px 110px; align-items: center; gap: 9px; padding: 8px 2px; border-bottom: 1px solid var(--line); }
+.conversation-access-row:last-child { border-bottom: 0; }
+.conversation-access-row > strong { display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink); font-size: 11px; }
+.conversation-access-row > strong > i { flex: 0 0 15px; color: var(--muted); text-align: center; }
+.conversation-access-row > strong small { margin-left: auto; color: var(--muted); font-size: 10px; font-weight: 400; }
+.conversation-access-row > label { display: flex; align-items: center; gap: 5px; color: var(--muted); font-size: 10px; }
+.conversation-access-row input { accent-color: var(--green); }
+.conversation-access-row input:disabled { opacity: .45; }
 @media (max-width: 680px) {
   .conversation-panel { grid-template-columns: 1fr; grid-template-rows: 132px minmax(0, 1fr); height: calc(100vh - 135px); min-height: 380px; }
   .conversation-sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
@@ -1516,6 +1531,9 @@ h2 { font: 700 28px var(--serif); letter-spacing: -0.8px; margin: 10px 0 8px; }
   .conversation-messages { padding: 12px; }
   .conversation-compose-row .btn { padding: 0 10px; }
   .forum-content { padding: 10px; }
+  .conversation-access-row { grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; }
+  .conversation-access-row > strong { flex-wrap: wrap; }
+  .conversation-access-row > strong small { flex-basis: 100%; margin-left: 23px; }
   .entity-editor-modal { padding: 12px; }
   .section-manager-card > header, .section-page-row { align-items: stretch; flex-direction: column; }
   .section-manager-card > header .row-actions { justify-content: flex-start; }

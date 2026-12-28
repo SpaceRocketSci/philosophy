@@ -16,7 +16,8 @@ function makeEnv() {
     CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE review_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER, requester_id INTEGER, status TEXT DEFAULT 'pending', reviewer_id INTEGER, note TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE page_comments(id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER, user_id INTEGER, body TEXT);
-    CREATE TABLE conversations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, type TEXT, direct_key TEXT, created_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE conversations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, type TEXT, direct_key TEXT, created_by INTEGER, access_mode TEXT NOT NULL DEFAULT 'all', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE conversation_access(conversation_id INTEGER, subject_type TEXT, subject_id INTEGER, can_view INTEGER DEFAULT 1, can_send INTEGER DEFAULT 1, PRIMARY KEY(conversation_id,subject_type,subject_id));
     CREATE TABLE conversation_members(conversation_id INTEGER, user_id INTEGER, joined_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(conversation_id,user_id));
     CREATE TABLE forum_threads(id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, created_by INTEGER, title TEXT, body TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, body TEXT, conversation_id INTEGER, thread_id INTEGER, attachments TEXT DEFAULT '[]', created_at TEXT DEFAULT CURRENT_TIMESTAMP);

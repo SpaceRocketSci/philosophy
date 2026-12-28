@@ -393,9 +393,13 @@ function ChatPanel({ flash, user }) {
   const [threadTitle, setThreadTitle] = useState('');
   const [threadBody, setThreadBody] = useState('');
   const [threadComposer, setThreadComposer] = useState(false);
+  const [accessSettings, setAccessSettings] = useState(null);
+  const [accessSaving, setAccessSaving] = useState(false);
   const [notifications, setNotifications] = useState(() => localStorage.getItem(`cms-chat-notifications:${user.id}`) === 'on');
   const lastMessages = useRef(new Map());
   const conversation = data.conversations.find((item) => item.id === activeId) || null;
+  const canSend = !conversation || conversation.can_send !== 0;
+  const canManageConversations = user.role === 'owner' || (user.role === 'admin' && user.permissions?.actions?.['chat.create'] !== false);
 
   useEffect(() => {
     let active = true;
@@ -493,9 +497,44 @@ function ChatPanel({ flash, user }) {
     flash(enabled ? 'Известията в браузъра са включени.' : 'Браузърът не разреши известията.');
   }
 
+  async function openAccessSettings() {
+    if (!conversation || conversation.type === 'dm') return;
+    try { setAccessSettings({ ...(await api(`/chat/conversations/${conversation.id}/access`)), conversationId: conversation.id }); }
+    catch (error) { flash(error.message); }
+  }
+
+  function updateAccessRule(subjectType, subjectId, field, checked) {
+    setAccessSettings((current) => {
+      if (!current) return current;
+      const key = `${subjectType}:${subjectId}`;
+      const rules = new Map(current.rules.map((rule) => [`${rule.subject_type}:${rule.subject_id}`, { ...rule }]));
+      const rule = rules.get(key) || { subject_type: subjectType, subject_id: subjectId, can_view: 0, can_send: 0 };
+      if (field === 'access') {
+        if (!checked) rules.delete(key);
+        else rules.set(key, { ...rule, can_view: 1, can_send: 1 });
+      } else if (field === 'can_send') rules.set(key, { ...rule, can_view: 1, can_send: checked ? 1 : 0 });
+      else if (field === 'can_view') {
+        if (!checked) rules.delete(key);
+        else rules.set(key, { ...rule, can_view: 1 });
+      }
+      return { ...current, rules: [...rules.values()] };
+    });
+  }
+
+  async function saveAccessSettings(event) {
+    event.preventDefault();
+    if (!accessSettings || accessSaving) return;
+    try {
+      setAccessSaving(true);
+      await api(`/chat/conversations/${accessSettings.conversationId}/access`, { method: 'PUT', body: { mode: accessSettings.mode, rules: accessSettings.rules.map((rule) => ({ subjectType: rule.subject_type, subjectId: rule.subject_id, canView: Boolean(rule.can_view), canSend: Boolean(rule.can_send) })) } });
+      const next = await api('/chat/conversations'); setData(next); setAccessSettings(null); flash('Достъпът до канала е обновен.');
+    } catch (error) { flash(error.message); }
+    finally { setAccessSaving(false); }
+  }
+
   return <section className="conversation-panel">
     <aside className="conversation-sidebar">
-      <header><strong>Разговори</strong><div><button className="icon-button" type="button" title="Нов личен чат" onClick={() => setDialog('dm')}><i className="fa-solid fa-user-plus" /></button>{['owner','admin'].includes(user.role) && <button className="icon-button" type="button" title="Нов канал или форум" onClick={() => setDialog('channel')}><i className="fa-solid fa-plus" /></button>}</div></header>
+      <header><strong>Разговори</strong><div><button className="icon-button" type="button" title="Нов личен чат" onClick={() => setDialog('dm')}><i className="fa-solid fa-user-plus" /></button>{canManageConversations && <button className="icon-button" type="button" title="Нов канал или форум" onClick={() => setDialog('channel')}><i className="fa-solid fa-plus" /></button>}</div></header>
       <div className="conversation-nav-list">
         {data.conversations.map((item) => <button key={item.id} className={item.id === activeId ? 'active' : ''} onClick={() => setActiveId(item.id)}><i className={`fa-solid ${item.type === 'forum' ? 'fa-comments' : item.type === 'dm' ? 'fa-user' : 'fa-hashtag'}`} /><span>{item.displayName || item.name}</span>{item.last_author_id && item.last_author_id !== user.id && lastMessages.current.get(item.id) !== item.last_message_id && <i className="conversation-unread" />}</button>)}
       </div>
@@ -503,20 +542,22 @@ function ChatPanel({ flash, user }) {
     </aside>
     <div className="conversation-main">
       {conversation ? <>
-        <header className="conversation-header"><div><h2>{threadId ? threads.find((thread) => thread.id === threadId)?.title : (conversation.displayName || conversation.name)}</h2><small>{threadId ? `Тема във форум · ${conversation.displayName}` : conversation.type === 'forum' ? 'Форум · избери тема или започни нова' : conversation.type === 'dm' ? 'Личен чат' : 'Канал'}</small></div>
+        <header className="conversation-header"><div><h2>{threadId ? threads.find((thread) => thread.id === threadId)?.title : (conversation.displayName || conversation.name)}</h2><small>{threadId ? `Тема във форум · ${conversation.displayName}` : conversation.type === 'forum' ? 'Форум · избери тема или започни нова' : conversation.type === 'dm' ? 'Личен чат' : 'Канал'}{conversation.type !== 'dm' ? ` · ${conversation.access_mode === 'restricted' ? 'ограничен достъп' : 'достъп за всички'}` : ''}</small></div>
+          {conversation.type !== 'dm' && canManageConversations && <button type="button" className="btn btn-light btn-small" onClick={openAccessSettings}><i className="fa-solid fa-lock" /> Достъп</button>}
           {conversation.type === 'forum' && threadId && <button className="btn btn-light btn-small" onClick={() => setThreadId(null)}>← Всички теми</button>}
-          {conversation.type === 'forum' && !threadId && <button className="btn btn-primary btn-small" onClick={() => setThreadComposer((open) => !open)}>＋ Нова тема</button>}
+          {conversation.type === 'forum' && !threadId && canSend && <button className="btn btn-primary btn-small" onClick={() => setThreadComposer((open) => !open)}>＋ Нова тема</button>}
         </header>
         {conversation.type === 'forum' && !threadId ? <div className="forum-content">
           {threadComposer && <form className="forum-compose" onSubmit={createThread}><input value={threadTitle} onChange={(event) => setThreadTitle(event.target.value)} placeholder="Заглавие на темата" maxLength={160} required /><textarea value={threadBody} onChange={(event) => setThreadBody(event.target.value)} placeholder="Започни разговора…" maxLength={3000} required /><button className="btn btn-primary btn-small">Публикувай тема</button></form>}
           {threads.length ? threads.map((thread) => <button className="forum-thread-card" key={thread.id} onClick={() => setThreadId(thread.id)}><span><strong>{thread.title}</strong><small>{thread.author} · {day(thread.created_at)}</small><p>{thread.body}</p></span><b>{thread.reply_count} отг.</b></button>) : <Empty title="Форумът е празен" text="Започни първата тема за дискусия." />}
         </div> : <>
           <div className="conversation-messages" aria-live="polite">{threadId && threads.find((thread) => thread.id === threadId) && <article className="conversation-message forum-opening-post"><div className="avatar">{initials(threads.find((thread) => thread.id === threadId).author)}</div><div className="conversation-message-body"><header><strong>{threads.find((thread) => thread.id === threadId).author}</strong><small>{day(threads.find((thread) => thread.id === threadId).created_at)} · начал/а темата</small></header><p>{threads.find((thread) => thread.id === threadId).body}</p></div></article>}{messages.map((message) => <article className={`conversation-message ${message.user_id === user.id ? 'mine' : ''}`} key={message.id}><div className="avatar">{initials(message.author)}</div><div className="conversation-message-body"><header><strong>{message.author}</strong><small>{day(message.created_at)}</small></header>{message.body && <p>{message.body}</p>}{message.attachments?.length > 0 && <div className="chat-attachments">{message.attachments.map((file) => <a key={file.id} href={file.url} target="_blank" rel="noreferrer"><i className="fa-solid fa-paperclip" />{file.name}</a>)}</div>}</div></article>)}</div>
-          <form className="conversation-compose" onSubmit={sendMessage}><div className="chat-staged-files">{attachments.map((file) => <span key={file.id}><i className="fa-solid fa-paperclip" />{file.name}<button type="button" aria-label={`Премахни ${file.name}`} onClick={() => setAttachments((current) => current.filter((entry) => entry.id !== file.id))}>×</button></span>)}</div><div className="conversation-compose-row"><label className={`chat-upload-btn ${uploading ? 'disabled' : ''}`} title="Прикачи файл"><i className={`fa-solid ${uploading ? 'fa-spinner fa-spin' : 'fa-paperclip'}`} /><input type="file" multiple hidden disabled={uploading || attachments.length >= 5} onChange={uploadFiles} /></label><textarea value={body} onChange={(event) => setBody(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="Напиши съобщение… · Ctrl+Enter за изпращане" maxLength={3000} rows={2} /><button className="btn btn-primary" disabled={uploading || (!body.trim() && !attachments.length)}>Изпрати</button></div></form>
+          {canSend ? <form className="conversation-compose" onSubmit={sendMessage}><div className="chat-staged-files">{attachments.map((file) => <span key={file.id}><i className="fa-solid fa-paperclip" />{file.name}<button type="button" aria-label={`Премахни ${file.name}`} onClick={() => setAttachments((current) => current.filter((entry) => entry.id !== file.id))}>×</button></span>)}</div><div className="conversation-compose-row"><label className={`chat-upload-btn ${uploading ? 'disabled' : ''}`} title="Прикачи файл"><i className={`fa-solid ${uploading ? 'fa-spinner fa-spin' : 'fa-paperclip'}`} /><input type="file" multiple hidden disabled={uploading || attachments.length >= 5} onChange={uploadFiles} /></label><textarea value={body} onChange={(event) => setBody(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="Напиши съобщение… · Ctrl+Enter за изпращане" maxLength={3000} rows={2} /><button className="btn btn-primary" disabled={uploading || (!body.trim() && !attachments.length)}>Изпрати</button></div></form> : <p className="conversation-readonly-note">Имаш достъп за преглед, но нямаш право да изпращаш съобщения.</p>}
         </>}
       </> : <Empty title="Няма разговори" text="Създай личен чат или помоли собственик/администратор да добави канал." />}
     </div>
     {dialog && <div className="modal-backdrop"><section className="modal"><form onSubmit={createConversation}><h2>{dialog === 'dm' ? 'Нов личен чат' : dialog === 'forum' ? 'Нов форум' : 'Нов канал'}</h2>{dialog === 'dm' ? <div className="field"><label>Потребител</label><select value={peerId} onChange={(event) => setPeerId(event.target.value)} required><option value="">Избери потребител</option>{data.users.map((person) => <option value={person.id} key={person.id}>{person.name} · {person.email}</option>)}</select></div> : <><div className="field"><label>Тип</label><select value={dialog} onChange={(event) => setDialog(event.target.value)}><option value="channel">Канал за разговори</option><option value="forum">Форум с теми</option></select></div><div className="field"><label>Име</label><input value={conversationName} onChange={(event) => setConversationName(event.target.value)} maxLength={100} required placeholder={dialog === 'forum' ? 'Например: Идеи за дискусия' : 'Например: редакторски екип'} /></div></>}<div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => setDialog('')}>Отказ</button><button className="btn btn-primary">Създай</button></div></form></section></div>}
+    {accessSettings && <div className="modal-backdrop"><section className="modal conversation-access-modal"><form onSubmit={saveAccessSettings}><h2>Достъп: {data.conversations.find((item) => item.id === accessSettings.conversationId)?.name}</h2><p className="sub">Избери дали каналът е видим за всички или само за конкретни екипи и потребители. Собственикът и администраторът запазват достъп за управление.</p><div className="field"><label>Кой има достъп?</label><select value={accessSettings.mode} onChange={(event) => setAccessSettings((current) => ({ ...current, mode: event.target.value }))}><option value="all">Всички активни потребители</option><option value="restricted">Само избрани екипи и потребители</option></select></div><div className="conversation-access-list"><div className="conversation-access-heading"><span>Екипи</span><small>Отбележи преглед и изпращане за всеки екип</small></div>{accessSettings.teams.map((team) => { const rule = accessSettings.rules.find((item) => item.subject_type === 'team' && item.subject_id === team.id); return <div className="conversation-access-row" key={`team-${team.id}`}><strong><i className="fa-solid fa-people-group" />{team.name}</strong><label><input type="checkbox" checked={Boolean(rule?.can_view)} disabled={accessSettings.mode === 'all'} onChange={(event) => updateAccessRule('team', team.id, 'can_view', event.target.checked)} />Преглед</label><label><input type="checkbox" checked={Boolean(rule?.can_send)} disabled={accessSettings.mode === 'all' || !rule?.can_view} onChange={(event) => updateAccessRule('team', team.id, 'can_send', event.target.checked)} />Изпращане</label></div>; })}<div className="conversation-access-heading"><span>Потребители</span><small>Индивидуалните права се добавят към достъпа от екипите</small></div>{accessSettings.users.map((person) => { const rule = accessSettings.rules.find((item) => item.subject_type === 'user' && item.subject_id === person.id); return <div className="conversation-access-row" key={`user-${person.id}`}><strong><i className="fa-solid fa-user" />{person.name}<small>{person.email}</small></strong><label><input type="checkbox" checked={Boolean(rule?.can_view)} disabled={accessSettings.mode === 'all'} onChange={(event) => updateAccessRule('user', person.id, 'can_view', event.target.checked)} />Преглед</label><label><input type="checkbox" checked={Boolean(rule?.can_send)} disabled={accessSettings.mode === 'all' || !rule?.can_view} onChange={(event) => updateAccessRule('user', person.id, 'can_send', event.target.checked)} />Изпращане</label></div>; })}</div><div className="modal-actions"><button type="button" className="btn btn-light" disabled={accessSaving} onClick={() => setAccessSettings(null)}>Отказ</button><button className="btn btn-primary" disabled={accessSaving}>{accessSaving ? 'Запазване…' : 'Запази достъпа'}</button></div></form></section></div>}
   </section>;
 }
 
