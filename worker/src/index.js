@@ -120,12 +120,47 @@ async function handle(request, env) {
     return page?reply(page):reply({error:'Страницата не е намерена.'},404);
   }
   const user=await identity(request,env);
-  if(path==='/session'&&request.method==='GET') return reply({user:user?safeUser(user):null,configured:!!await first(env,"SELECT id FROM users WHERE role='owner'")});
+  if(path==='/session'&&request.method==='GET'){
+    if(!user)return reply({user:null,configured:!!await first(env,"SELECT id FROM users WHERE role='owner'")});
+    const own=await first(env,"SELECT permissions FROM access_overrides WHERE subject_type='user' AND subject_id=?",user.id);let permissions={};try{permissions=JSON.parse(own?.permissions||'{}')}catch{}
+    const memberships=await rows(env,'SELECT team_id FROM team_members WHERE user_id=?',user.id);for(const member of memberships){const row=await first(env,"SELECT permissions FROM access_overrides WHERE subject_type='team' AND subject_id=?",member.team_id);try{const teamPermissions=JSON.parse(row?.permissions||'{}');permissions.actions={...(permissions.actions||{})};for(const [action,allowed] of Object.entries(teamPermissions.actions||{})){if(allowed===false)permissions.actions[action]=false;else if(permissions.actions[action]!==false)permissions.actions[action]=true}}catch{}}
+    return reply({user:{...safeUser(user),permissions},configured:!!await first(env,"SELECT id FROM users WHERE role='owner'")});
+  }
   if(!user)return reply({error:'Влез с Firebase акаунт с активна CMS роля.'},401);
   const requireRole=(...roles)=>roles.includes(user.role);
+  const permissionsFor=async(type,id)=>{const row=await first(env,'SELECT permissions FROM access_overrides WHERE subject_type=? AND subject_id=?',type,id);try{return JSON.parse(row?.permissions||'{}')}catch{return {}}};
+  const userPermissions=await permissionsFor('user',user.id);
+  const permitted=async action=>{
+    if(user.role==='owner')return true;
+    if(userPermissions.actions?.[action]===false)return false;
+    const memberships=await rows(env,'SELECT team_id FROM team_members WHERE user_id=?',user.id);
+    for(const membership of memberships){const policy=await permissionsFor('team',membership.team_id);if(policy.actions?.[action]===false)return false;}
+    return true;
+  };
+  const actionFor=()=>{
+    if(path==='/overview')return 'dashboard.view';
+    if(path==='/pages')return request.method==='GET'?'pages.view':request.method==='POST'?'pages.create':null;
+    if(/^\/pages\/\d+$/.test(path))return request.method==='GET'?'pages.view':request.method==='PUT'?'pages.edit':request.method==='DELETE'?'pages.delete':null;
+    if(/^\/pages\/\d+\/comments$/.test(path))return request.method==='GET'?'comments.view':request.method==='POST'?'comments.create':null;
+    if(/^\/pages\/\d+\/review$/.test(path))return 'reviews.submit';
+    if(path==='/reviews')return 'reviews.view';if(/^\/reviews\/\d+$/.test(path))return 'reviews.decide';
+    if(path==='/chat')return request.method==='GET'?'chat.view':'chat.send';
+    if(path==='/media')return request.method==='GET'?'media.view':'media.upload';if(path.startsWith('/media/'))return 'media.delete';
+    if(path==='/fonts')return request.method==='GET'?'fonts.view':'fonts.edit';
+    if(path==='/site-config')return request.method==='GET'?'site-config.view':'site-config.edit';
+    if(path==='/settings')return request.method==='GET'?'settings.view':'settings.edit';
+    if(path==='/themes')return request.method==='GET'?'themes.view':'themes.create';if(path.startsWith('/themes/'))return request.method==='DELETE'?'themes.delete':'themes.edit';
+    if(path==='/templates')return request.method==='GET'?'templates.view':'templates.create';if(path.startsWith('/templates/'))return 'templates.edit';
+    if(path==='/users')return request.method==='GET'?'users.view':'users.create';
+    if(/^\/users\/\d+\/permissions$/.test(path))return 'users.permissions';
+    if(/^\/users\/\d+$/.test(path))return request.method==='DELETE'?'users.delete':'users.edit';
+    if(path==='/teams')return request.method==='GET'?'teams.view':'teams.create';if(/^\/teams\/\d+$/.test(path))return request.method==='DELETE'?'teams.delete':'teams.edit';
+    return null;
+  };
+  const requestedAction=actionFor();if(requestedAction&&!await permitted(requestedAction))return reply({error:'Това действие е изключено в индивидуалните права на профила или екипа.'},403);
   const teamPageAccess=async pageId=>first(env,`SELECT tp.can_view,tp.can_edit,tp.can_comment FROM team_pages tp JOIN team_members tm ON tm.team_id=tp.team_id WHERE tp.page_id=? AND tm.user_id=? AND tp.can_view=1 LIMIT 1`,pageId,user.id);
-  const canViewPage=async page=>user.role==='owner'||user.role==='admin'||page.author_id===user.id||!!await teamPageAccess(page.id);
-  const canEditPage=async page=>{if(user.role==='owner'||user.role==='admin'||page.author_id===user.id)return true;const access=await teamPageAccess(page.id);return Boolean(access?.can_edit)};
+  const canViewPage=async page=>{if(user.role==='owner')return true;if(userPermissions.restrictPages&&!(userPermissions.visiblePageIds||[]).includes(page.id))return false;if(user.role==='admin'||page.author_id===user.id)return true;return !!await teamPageAccess(page.id)};
+  const canEditPage=async page=>{if(user.role==='owner')return true;if(userPermissions.restrictPages&&!(userPermissions.visiblePageIds||[]).includes(page.id))return false;if(userPermissions.actions?.['pages.edit']===false)return false;if(user.role==='admin'||page.author_id===user.id)return true;const access=await teamPageAccess(page.id);return Boolean(access?.can_edit)};
 
   if(path==='/overview'&&request.method==='GET'){
     const scope=user.role==='owner'?'':'WHERE author_id=?', args=scope?[user.id]:[];
@@ -134,7 +169,8 @@ async function handle(request, env) {
     return reply({...counts,users:(await first(env,'SELECT COUNT(*) n FROM users WHERE active=1'))?.n||0,recent});
   }
   if(path==='/pages'&&request.method==='GET'){
-    return reply(await rows(env,`SELECT DISTINCT p.*,u.name author,(SELECT r.status FROM review_requests r WHERE r.page_id=p.id ORDER BY r.id DESC LIMIT 1) review_status,(SELECT r.note FROM review_requests r WHERE r.page_id=p.id ORDER BY r.id DESC LIMIT 1) review_note FROM pages p LEFT JOIN users u ON p.author_id=u.id LEFT JOIN team_pages tp ON tp.page_id=p.id LEFT JOIN team_members tm ON tm.team_id=tp.team_id WHERE ?='owner' OR ?='admin' OR p.author_id=? OR (tm.user_id=? AND tp.can_view=1) ORDER BY p.updated_at DESC`,user.role,user.role,user.id,user.id));
+    const pages=await rows(env,`SELECT DISTINCT p.*,u.name author,(SELECT r.status FROM review_requests r WHERE r.page_id=p.id ORDER BY r.id DESC LIMIT 1) review_status,(SELECT r.note FROM review_requests r WHERE r.page_id=p.id ORDER BY r.id DESC LIMIT 1) review_note FROM pages p LEFT JOIN users u ON p.author_id=u.id LEFT JOIN team_pages tp ON tp.page_id=p.id LEFT JOIN team_members tm ON tm.team_id=tp.team_id WHERE ?='owner' OR ?='admin' OR p.author_id=? OR (tm.user_id=? AND tp.can_view=1) ORDER BY p.updated_at DESC`,user.role,user.role,user.id,user.id);
+    return reply(user.role==='owner'?pages:await Promise.all(pages.map(async page=>await canViewPage(page)?page:null)).then(list=>list.filter(Boolean)));
   }
   const draftMatch=path.match(/^\/drafts\/([a-zA-Z0-9_-]{1,120})$/);
   if(draftMatch){const key=draftMatch[1];if(request.method==='GET'){const draft=await first(env,'SELECT payload,updated_at FROM page_drafts WHERE user_id=? AND draft_key=?',user.id,key);return draft?reply({draft:JSON.parse(draft.payload),updated_at:draft.updated_at}):reply({error:'Черновата не е намерена.'},404)}if(request.method==='PUT'){const body=await request.json(),pageId=body.pageId?Number(body.pageId):null,payload={title:text(body.title,200),slug:text(body.slug,120),summary:text(body.summary,500),content:text(body.content,100000),template:text(body.template,100)||'Default',status:body.status==='published'?'published':'draft'};if(!payload.title)return reply({error:'Черновата трябва да има заглавие.'},400);if(pageId){const page=await first(env,'SELECT * FROM pages WHERE id=?',pageId);if(!page||!await canEditPage(page))return reply({error:'Нямаш достъп до тази страница.'},403)}await run(env,'INSERT INTO page_drafts(user_id,draft_key,page_id,payload) VALUES(?,?,?,?) ON CONFLICT(user_id,draft_key) DO UPDATE SET page_id=excluded.page_id,payload=excluded.payload,updated_at=CURRENT_TIMESTAMP',user.id,key,pageId,JSON.stringify(payload));return reply({ok:true})}if(request.method==='DELETE'){await run(env,'DELETE FROM page_drafts WHERE user_id=? AND draft_key=?',user.id,key);return reply({ok:true})}}
@@ -156,7 +192,7 @@ async function handle(request, env) {
   if(path==='/chat'){if(request.method==='GET')return reply(await rows(env,'SELECT c.*,u.name author,u.role FROM chat_messages c JOIN users u ON u.id=c.user_id ORDER BY c.id DESC LIMIT 100').then(items=>items.reverse()));if(request.method==='POST'){const body=text((await request.json()).body,3000);if(!body)return reply({error:'Съобщението е празно.'},400);const result=await run(env,'INSERT INTO chat_messages(user_id,body) VALUES(?,?)',user.id,body);return reply(await first(env,'SELECT c.*,u.name author,u.role FROM chat_messages c JOIN users u ON u.id=c.user_id WHERE c.id=?',result.meta.last_row_id))}}
   if(path==='/users'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT id,name,email,role,active,created_at FROM users ORDER BY created_at DESC'))}
   if(path==='/users'&&request.method==='POST'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const body=await request.json(),name=text(body.name,100),email=text(body.email,254).toLowerCase(),role=text(body.role,20);if(!name||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||!['admin','editor'].includes(role)||(user.role==='admin'&&role!=='editor'))return reply({error:'Провери името, имейла и ролята.'},400);try{const result=await run(env,'INSERT INTO users(name,email,role) VALUES(?,?,?)',name,email,role);return reply(safeUser(await first(env,'SELECT * FROM users WHERE id=?',result.meta.last_row_id)))}catch{return reply({error:'Вече има профил с този имейл.'},409)}}
-  const userMatch=path.match(/^\/users\/(\d+)$/);if(userMatch&&request.method==='PATCH'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(userMatch[1]),target=await first(env,'SELECT * FROM users WHERE id=?',id);if(!target)return reply({error:'Профилът не е намерен.'},404);if(target.role==='owner'||(user.role==='admin'&&target.role==='admin')||id===user.id)return reply({error:'Тази промяна не е разрешена.'},403);await run(env,'UPDATE users SET active=? WHERE id=?', (await request.json()).active?1:0,id);return reply({ok:true})}
+  const userMatch=path.match(/^\/users\/(\d+)$/);if(userMatch){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(userMatch[1]),target=await first(env,'SELECT * FROM users WHERE id=?',id);if(!target)return reply({error:'Профилът не е намерен.'},404);if(target.role==='owner'||(user.role==='admin'&&target.role!=='editor')||id===user.id)return reply({error:'Тази промяна не е разрешена.'},403);if(request.method==='PATCH'){await run(env,'UPDATE users SET active=? WHERE id=?',(await request.json()).active?1:0,id);return reply({ok:true})}if(request.method==='DELETE'){await run(env,'UPDATE teams SET created_by=? WHERE created_by=?',user.id,id);await run(env,'UPDATE pages SET author_id=NULL WHERE author_id=?',id);await run(env,'UPDATE review_requests SET reviewer_id=NULL WHERE reviewer_id=?',id);await run(env,'DELETE FROM review_requests WHERE requester_id=?',id);await run(env,'DELETE FROM page_comments WHERE user_id=?',id);await run(env,'DELETE FROM chat_messages WHERE user_id=?',id);await run(env,'DELETE FROM page_drafts WHERE user_id=?',id);await run(env,"DELETE FROM access_overrides WHERE subject_type='user' AND subject_id=?",id);await run(env,'DELETE FROM users WHERE id=?',id);return reply({ok:true})}}
   if(path==='/teams'&&(request.method==='GET'||request.method==='POST')){
     if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);
     if(request.method==='GET'){
@@ -185,8 +221,9 @@ async function handle(request, env) {
   }
   const permissionMatch=path.match(/^\/users\/(\d+)\/permissions$/);
   if(permissionMatch){
-    if(user.role!=='owner')return reply({error:'Само собственикът може да настройва индивидуалните права.'},403);
+    if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);
     const id=Number(permissionMatch[1]),target=await first(env,'SELECT id,role FROM users WHERE id=?',id);if(!target)return reply({error:'Профилът не е намерен.'},404);
+    if(target.role==='owner'||(user.role==='admin'&&target.role!=='editor'))return reply({error:'Можеш да променяш правата само на редактори.'},403);
     if(request.method==='GET'){const row=await first(env,"SELECT permissions FROM access_overrides WHERE subject_type='user' AND subject_id=?",id);return reply({permissions:JSON.parse(row?.permissions||'{}')})}
     if(request.method==='PUT'){const permissions=await request.json();if(!permissions||typeof permissions!=='object'||Array.isArray(permissions))return reply({error:'Невалидни права.'},400);await run(env,"INSERT INTO access_overrides(subject_type,subject_id,permissions) VALUES('user',?,?) ON CONFLICT(subject_type,subject_id) DO UPDATE SET permissions=excluded.permissions",id,JSON.stringify(permissions));return reply({ok:true})}
   }

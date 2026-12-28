@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { firebaseAuth } from './firebase.js';
 import { api, day, defaultEditorConfig, initials, roles } from './api.js';
 import PageEditorModal from './components/PageEditorModal.jsx';
@@ -220,6 +220,10 @@ function EntityPanel({ type, title, desc, flash }) {
 function UsersPanel({ flash, actor }) {
   const [users, setUsers] = useState([]);
   const [form, setForm] = useState(false);
+  const [rightsUser, setRightsUser] = useState(null);
+  const [rightValues, setRightValues] = useState({ actions: {}, restrictPages: false, visiblePageIds: [] });
+  const [availablePages, setAvailablePages] = useState([]);
+  const rightsList = [['dashboard.view','Табло'],['pages.view','Виждане на страници'],['pages.create','Създаване на страници'],['pages.edit','Редакция на страници'],['pages.delete','Изтриване на страници'],['comments.view','Преглед на коментари'],['comments.create','Добавяне на коментари'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Преглед на чата'],['chat.send','Изпращане в чата'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['media.delete','Изтриване на файлове'],['fonts.view','Преглед на шрифтове'],['fonts.edit','Промяна на шрифтове'],['site-config.view','Преглед на структурата'],['site-config.edit','Промяна на структурата'],['themes.view','Преглед на теми'],['themes.create','Създаване на теми'],['themes.edit','Редакция на теми'],['themes.delete','Изтриване на теми'],['templates.view','Преглед на шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['settings.view','Преглед на настройки'],['settings.edit','Промяна на настройки'],['users.view','Преглед на потребители'],['users.create','Създаване на потребители'],['users.edit','Управление на потребители'],['users.delete','Изтриване на потребители'],['users.permissions','Управление на права'],['teams.view','Преглед на екипи'],['teams.create','Създаване на екипи'],['teams.edit','Редакция на екипи'],['teams.delete','Изтриване на екипи']];
 
   useEffect(() => {
     api('/users').then(setUsers).catch((e) => flash(e.message));
@@ -232,7 +236,8 @@ function UsersPanel({ flash, actor }) {
       await api('/users', { method: 'POST', body });
       setForm(false);
       setUsers(await api('/users'));
-      flash('Профилът е създаден.');
+      try { await sendPasswordResetEmail(firebaseAuth, body.email); flash('Профилът е създаден. Изпратихме имейл за задаване на парола.'); }
+      catch (mailError) { flash(`Профилът е създаден, но имейлът не беше изпратен: ${mailError.message}`); }
     } catch (err) {
       flash(err.message);
     }
@@ -245,6 +250,28 @@ function UsersPanel({ flash, actor }) {
     } catch (err) {
       flash(err.message);
     }
+  }
+
+  async function resetPassword(u) {
+    try { await sendPasswordResetEmail(firebaseAuth, u.email); flash(`Изпратихме линк за смяна на паролата до ${u.email}.`); }
+    catch (err) { flash(`Профилът в CMS е запазен, но имейлът не беше изпратен: ${err.message}`); }
+  }
+  async function manageRights(u) {
+    try {
+      const [result, pages] = await Promise.all([api(`/users/${u.id}/permissions`), api('/pages')]);
+      setRightValues({ actions: result.permissions.actions || {}, restrictPages: !!result.permissions.restrictPages, visiblePageIds: result.permissions.visiblePageIds || [] });
+      setAvailablePages(pages); setRightsUser(u);
+    } catch (err) { flash(err.message); }
+  }
+  async function saveRights(e) {
+    e.preventDefault();
+    try { await api(`/users/${rightsUser.id}/permissions`, { method: 'PUT', body: rightValues }); setRightsUser(null); flash('Правата са запазени.'); }
+    catch (err) { flash(err.message); }
+  }
+  async function removeUser(u) {
+    if (!confirm(`Да изтрия ли профила на ${u.name}? Това ще премахне CMS достъпа и свързаната му история.`)) return;
+    try { await api(`/users/${u.id}`, { method: 'DELETE' }); setUsers(await api('/users')); flash('Потребителят е изтрит от CMS.'); }
+    catch (err) { flash(err.message); }
   }
 
   return (
@@ -267,11 +294,12 @@ function UsersPanel({ flash, actor }) {
                 {u.email} · {roles[u.role]} · {u.active ? 'Активен' : 'Деактивиран'}
               </p>
             </div>
-            {u.role !== 'owner' && (actor.role === 'owner' || u.role === 'editor') && (
-              <button className="btn btn-light btn-small" onClick={() => toggle(u)}>
-                {u.active ? 'Деактивирай' : 'Активирай'}
-              </button>
-            )}
+            {u.role !== 'owner' && (actor.role === 'owner' || u.role === 'editor') && <div className="row-actions">
+              <button className="btn btn-light btn-small" onClick={() => manageRights(u)}>Права</button>
+              <button className="btn btn-light btn-small" onClick={() => resetPassword(u)}>Смени парола</button>
+              <button className="btn btn-light btn-small" onClick={() => toggle(u)}>{u.active ? 'Деактивирай' : 'Активирай'}</button>
+              <button className="btn btn-light btn-small" onClick={() => removeUser(u)}>Изтрий</button>
+            </div>}
           </div>
         ))}
       </section>
@@ -280,9 +308,7 @@ function UsersPanel({ flash, actor }) {
           <section className="modal">
             <form onSubmit={save}>
               <h2>Добави редактор</h2>
-              <p className="sub">
-                Създай му акаунт във Firebase Authentication, после добави същия имейл и роля тук.
-              </p>
+              <p className="sub">Първо създай акаунта във Firebase Authentication със същия имейл. След добавянето ще изпратим линк, с който потребителят сам ще зададе паролата си.</p>
               <Field label="Име" name="name" required />
               <Field label="Имейл" name="email" type="email" required />
               <div className="field">
@@ -302,6 +328,13 @@ function UsersPanel({ flash, actor }) {
           </section>
         </div>
       )}
+      {rightsUser && <div className="modal-backdrop"><section className="modal code-modal"><form onSubmit={saveRights}>
+        <h2>Права: {rightsUser.name}</h2><p className="sub">Изключените действия се блокират и от API. Ролята собственик не се ограничава.</p>
+        <div className="rights-grid">{rightsList.map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={rightValues.actions[key] !== false} onChange={(e) => setRightValues((v) => ({ ...v, actions: { ...v.actions, [key]: e.target.checked } }))} />{label}</label>)}</div>
+        <div className="field"><label className="team-choice"><input type="checkbox" checked={rightValues.restrictPages} onChange={(e) => setRightValues((v) => ({ ...v, restrictPages: e.target.checked }))} />Ограничи до избрани страници</label></div>
+        {rightValues.restrictPages && <div className="team-choice-list">{availablePages.map((page) => <label className="team-choice" key={page.id}><input type="checkbox" checked={rightValues.visiblePageIds.includes(page.id)} onChange={(e) => setRightValues((v) => ({ ...v, visiblePageIds: e.target.checked ? [...v.visiblePageIds, page.id] : v.visiblePageIds.filter((id) => id !== page.id) }))} />{page.title}</label>)}</div>}
+        <div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => setRightsUser(null)}>Отказ</button><button className="btn btn-primary">Запази правата</button></div>
+      </form></section></div>}
     </>
   );
 }
@@ -309,20 +342,24 @@ function UsersPanel({ flash, actor }) {
 function TeamsPanel({ flash, actor }) {
   const [data, setData] = useState({ teams: [], users: [], pages: [] });
   const [editing, setEditing] = useState(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [memberIds, setMemberIds] = useState([]);
   const [pageAccess, setPageAccess] = useState({});
+  const [teamActions, setTeamActions] = useState({});
   const [loading, setLoading] = useState(true);
   const refresh = () => api('/teams').then(setData).catch((e) => flash(e.message)).finally(() => setLoading(false));
   useEffect(() => { refresh(); }, []);
 
   function open(team = null) {
     setEditing(team);
+    setDialogOpen(true);
     setName(team?.name || '');
     setDescription(team?.description || '');
     setMemberIds((team?.members || []).map((m) => m.id));
     setPageAccess(Object.fromEntries((team?.pages || []).map((p) => [p.id, { canView: !!p.can_view, canEdit: !!p.can_edit, canComment: !!p.can_comment }])));
+    setTeamActions(team?.permissions?.actions || {});
   }
   function setPageFlag(pageId, key, value) {
     setPageAccess((current) => ({ ...current, [pageId]: { canView: true, canEdit: true, canComment: true, ...current[pageId], [key]: value } }));
@@ -332,8 +369,8 @@ function TeamsPanel({ flash, actor }) {
     try {
       let id = editing?.id;
       if (!id) id = (await api('/teams', { method: 'POST', body: { name, description } })).id;
-      await api(`/teams/${id}`, { method: 'PUT', body: { name, description, memberIds, pages: Object.entries(pageAccess).filter(([, p]) => p.canView).map(([pageId, p]) => ({ pageId: Number(pageId), ...p })) } });
-      setEditing(null); await refresh(); flash('Екипът и достъпът са запазени.');
+      await api(`/teams/${id}`, { method: 'PUT', body: { name, description, memberIds, permissions: { actions: teamActions }, pages: Object.entries(pageAccess).filter(([, p]) => p.canView).map(([pageId, p]) => ({ pageId: Number(pageId), ...p })) } });
+      setDialogOpen(false); setEditing(null); await refresh(); flash('Екипът и достъпът са запазени.');
     } catch (e) { flash(e.message); }
   }
   async function remove(team) {
@@ -351,13 +388,14 @@ function TeamsPanel({ flash, actor }) {
         </div><div className="row-actions"><button className="btn btn-light btn-small" onClick={() => open(team)}>Настройки</button><button className="btn btn-light btn-small" onClick={() => remove(team)}>Изтрий</button></div>
       </div>) : <Empty title="Няма екипи" text="Създай екип, избери редакторите и посочи страниците, до които имат достъп." />}
     </section>
-    {editing && <div className="modal-backdrop"><section className="modal code-modal"><form onSubmit={save}>
+    {dialogOpen && <div className="modal-backdrop"><section className="modal code-modal"><form onSubmit={save}>
       <h2>{editing.id ? 'Настройки на екипа' : 'Нов екип'}</h2>
       <Field label="Име" value={name} onChange={(e) => setName(e.target.value)} required />
       <Field label="Описание" value={description} onChange={(e) => setDescription(e.target.value)} />
       <div className="field"><label>Редактори</label><div className="team-choice-list">{data.users.filter((u) => u.role === 'editor' || actor.role === 'owner').map((u) => <label key={u.id} className="team-choice"><input type="checkbox" checked={memberIds.includes(u.id)} onChange={(e) => setMemberIds((ids) => e.target.checked ? [...ids, u.id] : ids.filter((id) => id !== u.id))} /><span>{u.name}<small>{u.email} · {roles[u.role]}</small></span></label>)}</div></div>
       <div className="field"><label>Страници и права</label><div className="team-page-list">{data.pages.map((page) => { const flags = pageAccess[page.id] || {}; return <div className="team-page-row" key={page.id}><strong>{page.title}</strong><label><input type="checkbox" checked={!!flags.canView} onChange={(e) => setPageFlag(page.id, 'canView', e.target.checked)} /> Преглед</label><label><input type="checkbox" checked={!!flags.canEdit} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canEdit', e.target.checked)} /> Редакция</label><label><input type="checkbox" checked={!!flags.canComment} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canComment', e.target.checked)} /> Коментари</label></div>; })}</div></div>
-      <div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => setEditing(null)}>Отказ</button><button className="btn btn-primary">Запази екипа</button></div>
+      <div className="field"><label>Права за екипа</label><div className="rights-grid">{[['pages.create','Създаване на страници'],['pages.delete','Изтриване на страници'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Общ чат'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['themes.view','Теми'],['templates.view','Шаблони'],['settings.view','Настройки'],['users.view','Потребители'],['teams.view','Екипи']].map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={teamActions[key] !== false} onChange={(e) => setTeamActions((v) => ({ ...v, [key]: e.target.checked }))} />{label}</label>)}</div></div>
+      <div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => { setDialogOpen(false); setEditing(null); }}>Отказ</button><button className="btn btn-primary">Запази екипа</button></div>
     </form></section></div>}
   </>;
 }
@@ -789,6 +827,16 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
+    const actions = user.permissions?.actions || {};
+    const actionByView = { home:'dashboard.view', pages:'pages.view', review:'reviews.view', chat:'chat.view', media:'media.view', fonts:'fonts.view', structure:'site-config.view', themes:'themes.view', templates:'templates.view', users:'users.view', teams:'teams.view', settings:'settings.view' };
+    if (actions[actionByView[view]] === false) {
+      const next = Object.entries(actionByView).find(([, action]) => actions[action] !== false)?.[0] || 'pages';
+      setView(next);
+    }
+  }, [user, view]);
+
+  useEffect(() => {
+    if (!user) return;
     if (view === 'review' && isAdmin) {
       api('/reviews').then(setReviews).catch((e) => flash(e.message));
     }
@@ -943,7 +991,10 @@ export default function App() {
           ['settings', 'fa-gear', 'Настройки'],
         ]
       : []),
-  ];
+  ].filter(([id]) => {
+    const action = { home:'dashboard.view', pages:'pages.view', review:'reviews.view', chat:'chat.view', media:'media.view', fonts:'fonts.view', structure:'site-config.view', themes:'themes.view', templates:'templates.view', users:'users.view', teams:'teams.view', settings:'settings.view' }[id];
+    return user.permissions?.actions?.[action] !== false;
+  });
 
   async function openComments(p) {
     setSelected(p);
@@ -1026,14 +1077,14 @@ export default function App() {
             Работно пространство / <strong>{nav.find((x) => x[0] === view)?.[2]}</strong>
           </div>
           <div className="top-actions">
-            <button
+            {user.permissions?.actions?.['pages.create'] !== false && <button
               className="btn btn-primary btn-small"
               onClick={() => {
                 openEditor();
               }}
             >
               ＋ Нова страница
-            </button>
+            </button>}
             <span className={`role-chip role-${user.role}`}>{roles[user.role]}</span>
           </div>
         </header>
