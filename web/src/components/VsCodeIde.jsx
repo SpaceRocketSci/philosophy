@@ -77,6 +77,7 @@ export default function VsCodeIde({
   const isSingleCss = mode === 'theme';
   const isSingleHtml = mode === 'template';
   const monacoEditorRef = useRef(null);
+  const monacoProvidersRef = useRef([]);
 
   const parsed = useMemo(() => splitHtmlAndCss(value), [value]);
 
@@ -124,7 +125,11 @@ export default function VsCodeIde({
   const [vimMode, setVimMode] = useState(() => localStorage.getItem('philosophy-ide-vim') === 'true');
   const vimStatusRef = useRef(null);
   const vimBindingRef = useRef(null);
-  useEffect(() => () => vimBindingRef.current?.dispose(), []);
+  useEffect(() => () => {
+    vimBindingRef.current?.dispose();
+    monacoProvidersRef.current.forEach((provider) => provider.dispose?.());
+    monacoProvidersRef.current = [];
+  }, []);
   const [wordWrap, setWordWrap] = useState('on');
   const [zoomPct, setZoomPct] = useState(100);
   const [ctxMenu, setCtxMenu] = useState(null);
@@ -744,6 +749,12 @@ export default function VsCodeIde({
                   );
                 })}
                   <div className="vsc-tabs-actions">
+                  <button type="button" title="Покажи подсказки за код (Ctrl+Space)" onClick={() => monacoEditorRef.current?.getAction('editor.action.triggerSuggest')?.run()}>
+                    <i className="fa-regular fa-lightbulb" />
+                  </button>
+                  <button type="button" title="Сгъни всички кодови секции" onClick={() => monacoEditorRef.current?.getAction('editor.foldAll')?.run()}>
+                    <i className="fa-solid fa-compress" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => downloadFile(activeFile, currentText)}
@@ -777,8 +788,41 @@ export default function VsCodeIde({
                   value={currentText}
                   theme="vs-dark"
                   onChange={handleCodeChange}
-                  onMount={(editor) => {
+                  onMount={(editor, monaco) => {
                     monacoEditorRef.current = editor;
+                    if (!monacoProvidersRef.current.length) {
+                      const definitions = {
+                        css: [
+                          ['theme-colors', 'Цветови токени за тема', ':root {\n  --paper: #faf8f3;\n  --paper-elevated: #ffffff;\n  --ink: #1b1e1a;\n  --ink-soft: #40443d;\n  --muted: #73766c;\n  --line: #e4e1d6;\n  --accent: #9c4a31;\n  --accent-soft: color-mix(in srgb, var(--accent) 11%, transparent);\n  --sage: #2e6650;\n  --serif: \'Cormorant Garamond\', Georgia, serif;\n  --sans: \'DM Sans\', sans-serif;\n}\n\n:root[data-theme="dark"] {\n  --paper: #121519;\n  --paper-elevated: #191d23;\n  --ink: #eef1f5;\n  --accent: #df9476;\n}\n'],
+                          ['theme-region', 'CSS секция с region folding', '/* #region ${1:Секция} */\n$0\n/* #endregion */'],
+                          ['theme-selector', 'Селектори на сайта', '.site-header {}\n.site-brand {}\n#site-nav {}\n#site-content {}\n.article-header {}\n.article-title {}\n.article-summary {}\n.article-body {}\n.site-footer {}\n'],
+                        ],
+                        html: [
+                          ['theme-article', 'Структура на философска страница', '<article>\n  <header class="article-header">\n    <p class="article-eyebrow">${1:Тема}</p>\n    <h1 class="article-title">${2:Заглавие}</h1>\n    <p class="article-summary">${3:Кратко описание}</p>\n  </header>\n  <main class="article-body">\n    $0\n  </main>\n</article>'],
+                          ['html-region', 'HTML секция с region folding', '<!-- #region ${1:Секция} -->\n$0\n<!-- #endregion -->'],
+                        ],
+                        javascript: [
+                          ['theme-toggle', 'Примерен превключвател на тема', "document.querySelector('[data-preview-theme-toggle]')?.addEventListener('click', () => {\n  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';\n  document.documentElement.dataset.theme = next;\n});"],
+                          ['js-region', 'JavaScript секция с region folding', '// #region ${1:Секция}\n$0\n// #endregion'],
+                        ],
+                      };
+                      for (const [language, entries] of Object.entries(definitions)) {
+                        monacoProvidersRef.current.push(monaco.languages.registerCompletionItemProvider(language, {
+                          triggerCharacters: language === 'css' ? ['-', '.', '#'] : language === 'javascript' ? ['.', "'"] : ['<', '"'],
+                          provideCompletionItems(model, position) {
+                            const word = model.getWordUntilPosition(position);
+                            const range = new monaco.Range(position.lineNumber, word.startColumn, position.lineNumber, position.column);
+                            return { suggestions: entries.map(([label, detail, insertText]) => ({ label, detail, kind: monaco.languages.CompletionItemKind.Snippet, insertText, insertTextRules: monaco.languages.CompletionItemInsertTextRule.InsertAsSnippet, range })) };
+                          },
+                        }));
+                      }
+                      const regionLanguages = {
+                        css: { start: /\/\*\s*#region\b/, end: /\/\*\s*#endregion\s*\*\// },
+                        html: { start: /<!--\s*#region\b/, end: /<!--\s*#endregion\s*-->/ },
+                        javascript: { start: /\/\/\s*#region\b/, end: /\/\/\s*#endregion\b/ },
+                      };
+                      for (const [language, markers] of Object.entries(regionLanguages)) monaco.languages.setLanguageConfiguration(language, { folding: { markers } });
+                    }
                     editor.onDidChangeCursorPosition((e) => {
                       setCursor({ ln: e.position.lineNumber, col: e.position.column });
                     });
@@ -794,6 +838,25 @@ export default function VsCodeIde({
                     wordWrap,
                     automaticLayout: true,
                     tabSize: 2,
+                    insertSpaces: true,
+                    detectIndentation: false,
+                    autoIndent: 'full',
+                    formatOnPaste: true,
+                    formatOnType: true,
+                    quickSuggestions: { other: true, comments: false, strings: true },
+                    suggestOnTriggerCharacters: true,
+                    snippetSuggestions: 'top',
+                    tabCompletion: 'on',
+                    parameterHints: { enabled: true },
+                    folding: true,
+                    foldingStrategy: 'auto',
+                    showFoldingControls: 'always',
+                    foldingHighlight: true,
+                    guides: { indentation: true, bracketPairs: true, highlightActiveIndentation: true },
+                    bracketPairGuides: { enabled: true, horizontal: true, independentColorPoolPerBracketType: true },
+                    renderWhitespace: 'selection',
+                    renderLineHighlight: 'all',
+                    matchBrackets: 'always',
                     bracketPairColorization: { enabled: isExtEnabled('brackets') },
                     smoothScrolling: true,
                     cursorBlinking: 'smooth',

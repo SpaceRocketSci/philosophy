@@ -531,12 +531,17 @@ export async function handle(request, env, actorOverride = null) {
   }
   if(path==='/themes'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT * FROM themes ORDER BY id'))}
   if(path==='/themes'&&request.method==='POST'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const body=await request.json(),name=text(body.name,100);if(!name)return reply({error:'Въведи име на тема.'},400);const result=await run(env,'INSERT INTO themes(name,description,styles) VALUES(?,?,?)',name,text(body.description,500),text(body.styles,50000));return reply(await first(env,'SELECT * FROM themes WHERE id=?',result.meta.last_row_id))}
-  const themeMatch=path.match(/^\/themes\/(\d+)(?:\/(activate))?$/);
+  const themeMatch=path.match(/^\/themes\/(\d+)(?:\/(activate|deactivate))?$/);
   if(themeMatch){
     const id=Number(themeMatch[1]);
     if(themeMatch[2]&&request.method==='PATCH'){
       if(user.role!=='owner')return reply({error:'Само собственикът може да активира тема.'},403);
       if(!await first(env,'SELECT id FROM themes WHERE id=?',id))return reply({error:'Темата не е намерена.'},404);
+      if(themeMatch[2]==='deactivate'){
+        const previous=await rows(env,'SELECT id,active FROM themes');
+        try{await publishWithRollback(env,()=>run(env,'UPDATE themes SET active=0 WHERE id=?',id),async()=>{for(const theme of previous)await run(env,'UPDATE themes SET active=? WHERE id=?',theme.active,id)})}catch(error){return reply({error:`Темата не е деактивирана, защото публикуването не мина: ${error.message}`},502)}
+        return reply({ok:true,published:true});
+      }
       const previous=await rows(env,'SELECT id,active FROM themes');
       try{await publishWithRollback(env,async()=>{await run(env,'UPDATE themes SET active=0');await run(env,'UPDATE themes SET active=1 WHERE id=?',id)},async()=>{await run(env,'UPDATE themes SET active=0');for(const theme of previous)if(theme.active)await run(env,'UPDATE themes SET active=1 WHERE id=?',theme.id)})}catch(error){return reply({error:`Темата не е активирана, защото публикуването не мина: ${error.message}`},502)}
       return reply({ok:true,published:true});

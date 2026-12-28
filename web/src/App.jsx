@@ -188,11 +188,11 @@ function EntityPanel({ type, title, desc, flash, actor }) {
   }
 
   async function remove(item) {
-    if (!confirm(`Да изтрия ли шаблона „${item.name}“?`)) return;
+    if (!confirm(`Да изтрия ли ${type === 'themes' ? 'темата' : 'шаблона'} „${item.name}“?`)) return;
     try {
       await api(`/${type}/${item.id}`, { method: 'DELETE' });
       setItems(await api(`/${type}`));
-      flash('Шаблонът е изтрит.');
+      flash(type === 'themes' ? 'Темата е изтрита.' : 'Шаблонът е изтрит.');
     } catch (error) { flash(error.message); }
   }
 
@@ -243,6 +243,8 @@ function EntityPanel({ type, title, desc, flash, actor }) {
                     Активирай
                   </button>
                 )}
+                {type === 'themes' && x.active === 1 && actor?.role === 'owner' && <button className="btn btn-light btn-small" onClick={async () => { try { await api(`/themes/${x.id}/deactivate`, { method: 'PATCH' }); setItems(await api('/themes')); flash('Темата е деактивирана.'); } catch (error) { flash(error.message); } }}>Деактивирай</button>}
+                {type === 'themes' && ['owner', 'admin'].includes(actor?.role) && <button className="btn btn-light btn-small" onClick={() => remove(x)}>Изтрий</button>}
               </div>
             </div>
           ))
