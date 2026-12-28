@@ -1,0 +1,194 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import Database from 'better-sqlite3';
+import { handle } from '../src/index.js';
+
+const owner = { id: 1, name: 'Owner', email: 'owner@example.test', role: 'owner', active: 1 };
+
+function makeEnv() {
+  const sqlite = new Database(':memory:');
+  sqlite.exec(`
+    CREATE TABLE users(id INTEGER PRIMARY KEY, firebase_uid TEXT, name TEXT, email TEXT, role TEXT, active INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE pages(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, summary TEXT DEFAULT '', content TEXT DEFAULT '', status TEXT DEFAULT 'draft', template TEXT DEFAULT 'Default', updated_at TEXT DEFAULT CURRENT_TIMESTAMP, author_id INTEGER);
+    CREATE TABLE templates(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT DEFAULT '', markup TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE themes(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT DEFAULT '', description TEXT DEFAULT '', active INTEGER DEFAULT 0, styles TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE review_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER, requester_id INTEGER, status TEXT DEFAULT 'pending', reviewer_id INTEGER, note TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE page_comments(id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER, user_id INTEGER, body TEXT);
+    CREATE TABLE chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, body TEXT);
+    CREATE TABLE page_drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, draft_key TEXT, page_id INTEGER, payload TEXT);
+    CREATE TABLE media(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, path TEXT, url TEXT, size INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE teams(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, description TEXT, created_by INTEGER);
+    CREATE TABLE team_members(team_id INTEGER, user_id INTEGER);
+    CREATE TABLE team_pages(team_id INTEGER, page_id INTEGER, can_view INTEGER, can_edit INTEGER, can_comment INTEGER);
+    CREATE TABLE access_overrides(subject_type TEXT, subject_id INTEGER, permissions TEXT, PRIMARY KEY(subject_type,subject_id));
+  `);
+  const DB = {
+    prepare(sql) {
+      let params = [];
+      return {
+        bind(...values) { params = values; return this; },
+        async first() { return sqlite.prepare(sql).get(...params) ?? null; },
+        async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+        async run() { const result = sqlite.prepare(sql).run(...params); return { meta: { last_row_id: Number(result.lastInsertRowid) } }; },
+      };
+    },
+  };
+  return {
+    sqlite,
+    env: { DB, GITHUB_TOKEN: 'test-token', GITHUB_REPOSITORY: 'SpaceRocketSci/philosophy', GITHUB_BRANCH: 'main', GITHUB_PAGES_URL: 'https://example.test/philosophy', OWNER_EMAIL: 'owner@example.test' },
+  };
+}
+
+function githubMock({ denied = false } = {}) {
+  const calls = [];
+  const fetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method || 'GET' });
+    if (denied) return Response.json({ message: 'Resource not accessible by integration' }, { status: 403 });
+    if (!init.method || init.method === 'GET') return Response.json({ sha: 'old-sha', encoding: 'base64', content: Buffer.from('{}').toString('base64') });
+    return Response.json({ content: { sha: 'new-sha' } });
+  };
+  return { calls, fetch };
+}
+
+async function call(env, path, method, body) {
+  return handle(new Request(`https://cms.test/api${path}`, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) }), env, owner);
+}
+
+test('a published page stays in D1 when GitHub rejects the publish during delete', async () => {
+  const { env, sqlite } = makeEnv();
+  const pageId = Number(sqlite.prepare("INSERT INTO pages(title,slug,status,author_id) VALUES('Essay','essay','published',1)").run().lastInsertRowid);
+  const previousFetch = globalThis.fetch;
+  const mocked = githubMock({ denied: true });
+  globalThis.fetch = mocked.fetch;
+  try {
+    const response = await call(env, `/pages/${pageId}`, 'DELETE');
+    assert.equal(response.status, 502);
+    assert.match((await response.json()).error, /Страницата не е изтрита/);
+    assert.equal(sqlite.prepare('SELECT status FROM pages WHERE id=?').get(pageId).status, 'published');
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('a published page is deleted after GitHub accepts the updated content', async () => {
+  const { env, sqlite } = makeEnv();
+  const pageId = Number(sqlite.prepare("INSERT INTO pages(title,slug,status,author_id) VALUES('Essay','essay','published',1)").run().lastInsertRowid);
+  const previousFetch = globalThis.fetch;
+  const mocked = githubMock();
+  globalThis.fetch = mocked.fetch;
+  try {
+    const response = await call(env, `/pages/${pageId}`, 'DELETE');
+    assert.equal(response.status, 200);
+    assert.equal(sqlite.prepare('SELECT id FROM pages WHERE id=?').get(pageId), undefined);
+    assert.equal(mocked.calls.filter((item) => item.method === 'PUT').length, 1);
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('a published page edit rolls back when GitHub rejects the publish', async () => {
+  const { env, sqlite } = makeEnv();
+  const pageId = Number(sqlite.prepare("INSERT INTO pages(title,slug,summary,content,status,template,author_id) VALUES('Old','old','Before','Old body','published','Default',1)").run().lastInsertRowid);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = githubMock({ denied: true }).fetch;
+  try {
+    const response = await call(env, `/pages/${pageId}`, 'PUT', { title: 'New', slug: 'new', content: 'New body', status: 'published' });
+    assert.equal(response.status, 502);
+    assert.deepEqual(sqlite.prepare('SELECT title,slug,content,status FROM pages WHERE id=?').get(pageId), { title: 'Old', slug: 'old', content: 'Old body', status: 'published' });
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('a template create rolls back when GitHub rejects the publish', async () => {
+  const { env, sqlite } = makeEnv();
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = githubMock({ denied: true }).fetch;
+  try {
+    const response = await call(env, '/templates', 'POST', { name: 'Essay', markup: '<article>{{content}}</article>' });
+    assert.equal(response.status, 502);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM templates').get().count, 0);
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('a published page create rolls back when GitHub rejects the publish', async () => {
+  const { env, sqlite } = makeEnv();
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = githubMock({ denied: true }).fetch;
+  try {
+    const response = await call(env, '/pages', 'POST', { title: 'New essay', slug: 'new-essay', status: 'published' });
+    assert.equal(response.status, 502);
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM pages').get().count, 0);
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('site configuration rolls back when publish fails', async () => {
+  const { env, sqlite } = makeEnv();
+  sqlite.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('siteConfig', JSON.stringify({ headerTagline: 'Old', menu: [] }));
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = githubMock({ denied: true }).fetch;
+  try {
+    const response = await call(env, '/site-config', 'PUT', { headerTagline: 'New', footerText: '', searchEnabled: true, searchPlaceholder: 'Search', themeSwitcher: true, defaultTheme: 'system', menu: [] });
+    assert.equal(response.status, 502);
+    assert.equal(JSON.parse(sqlite.prepare('SELECT value FROM settings WHERE key=?').get('siteConfig').value).headerTagline, 'Old');
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('font settings roll back when publish fails', async () => {
+  const { env, sqlite } = makeEnv();
+  sqlite.prepare('INSERT INTO settings(key,value) VALUES(?,?)').run('siteFonts', JSON.stringify({ families: ['Old'], body: 'Old', heading: 'Old' }));
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = githubMock({ denied: true }).fetch;
+  try {
+    const response = await call(env, '/fonts', 'PUT', { families: ['New'], body: 'New', heading: 'New' });
+    assert.equal(response.status, 502);
+    assert.deepEqual(JSON.parse(sqlite.prepare('SELECT value FROM settings WHERE key=?').get('siteFonts').value).families, ['Old']);
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('active theme selection rolls back when publish fails', async () => {
+  const { env, sqlite } = makeEnv();
+  const oldId = Number(sqlite.prepare("INSERT INTO themes(name,active) VALUES('Old',1)").run().lastInsertRowid);
+  const newId = Number(sqlite.prepare("INSERT INTO themes(name,active) VALUES('New',0)").run().lastInsertRowid);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = githubMock({ denied: true }).fetch;
+  try {
+    const response = await call(env, `/themes/${newId}/activate`, 'PATCH');
+    assert.equal(response.status, 502);
+    assert.equal(sqlite.prepare('SELECT active FROM themes WHERE id=?').get(oldId).active, 1);
+    assert.equal(sqlite.prepare('SELECT active FROM themes WHERE id=?').get(newId).active, 0);
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('template edits roll back when publish fails', async () => {
+  const { env, sqlite } = makeEnv();
+  const templateId = Number(sqlite.prepare("INSERT INTO templates(name,markup) VALUES('Essay','<p>Old</p>')").run().lastInsertRowid);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = githubMock({ denied: true }).fetch;
+  try {
+    const response = await call(env, `/templates/${templateId}`, 'PUT', { name: 'Essay', markup: '<p>New</p>' });
+    assert.equal(response.status, 502);
+    assert.equal(sqlite.prepare('SELECT markup FROM templates WHERE id=?').get(templateId).markup, '<p>Old</p>');
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('media metadata stays intact when GitHub rejects file deletion', async () => {
+  const { env, sqlite } = makeEnv();
+  const mediaId = Number(sqlite.prepare("INSERT INTO media(name,path,url,size) VALUES('Logo','web/public/uploads/logo.png','https://example.test/logo.png',10)").run().lastInsertRowid);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = githubMock({ denied: true }).fetch;
+  try {
+    const response = await call(env, `/media/${mediaId}`, 'DELETE');
+    assert.equal(response.status, 502);
+    assert.equal(sqlite.prepare('SELECT id FROM media WHERE id=?').get(mediaId).id, mediaId);
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('review approval stays pending when publish fails', async () => {
+  const { env, sqlite } = makeEnv();
+  const pageId = Number(sqlite.prepare("INSERT INTO pages(title,slug,status,author_id) VALUES('Essay','essay','draft',1)").run().lastInsertRowid);
+  const reviewId = Number(sqlite.prepare("INSERT INTO review_requests(page_id,requester_id) VALUES(?,1)").run(pageId).lastInsertRowid);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = githubMock({ denied: true }).fetch;
+  try {
+    const response = await call(env, `/reviews/${reviewId}`, 'PATCH', { status: 'approved' });
+    assert.equal(response.status, 502);
+    assert.equal(sqlite.prepare('SELECT status FROM pages WHERE id=?').get(pageId).status, 'draft');
+    assert.equal(sqlite.prepare('SELECT status FROM review_requests WHERE id=?').get(reviewId).status, 'pending');
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});

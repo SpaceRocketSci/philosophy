@@ -7,7 +7,9 @@
     "start": "node src/server.js",
     "api:dev": "node --watch src/server.js",
     "dev": "vite --host 0.0.0.0",
-    "build": "vite build"
+    "build": "vite build",
+    "test:local": "node --test worker/test/publish-rollback.test.js",
+    "preflight": "npm run build && npm run test:local"
   },
   "engines": {
     "node": ">=20"
