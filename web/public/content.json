@@ -1,5 +1,37 @@
 {
   "pages": [],
+  "sections": [
+    {
+      "id": 1,
+      "name": "Аврелий Августин - биография",
+      "description": "",
+      "sortOrder": 0
+    },
+    {
+      "id": 2,
+      "name": "Същност на творчеството",
+      "description": "",
+      "sortOrder": 1
+    },
+    {
+      "id": 3,
+      "name": "Теория на Аристотел за доброто",
+      "description": "",
+      "sortOrder": 2
+    },
+    {
+      "id": 4,
+      "name": "Теории за ценностите",
+      "description": "",
+      "sortOrder": 3
+    },
+    {
+      "id": 5,
+      "name": "Мирандола и неговата \"Реч за достойнството на човека\"",
+      "description": "",
+      "sortOrder": 4
+    }
+  ],
   "templates": [
     {
       "name": "Философски текст",
@@ -34,7 +66,13 @@
       "Manrope",
       "Arimo",
       "Lato",
-      "Ubuntu"
+      "Ubuntu",
+      "Noto Serif",
+      "Newsreader",
+      "PT Serif",
+      "Sofia Sans",
+      "Montserrat",
+      "Literata"
     ],
     "body": "DM Sans",
     "heading": "Cormorant Garamond"
