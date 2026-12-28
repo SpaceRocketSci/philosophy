@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { onAuthStateChanged, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
-import { firebaseAuth } from './firebase.js';
+import { onAuthStateChanged, createUserWithEmailAndPassword, deleteUser, getAuth, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
+import { deleteApp, initializeApp } from 'firebase/app';
+import { firebaseApp, firebaseAuth } from './firebase.js';
 import { api, day, defaultEditorConfig, initials, roles } from './api.js';
 import PageEditorModal from './components/PageEditorModal.jsx';
 import VsCodeIde from './components/VsCodeIde.jsx';
@@ -232,14 +233,31 @@ function UsersPanel({ flash, actor }) {
   async function save(e) {
     e.preventDefault();
     const body = Object.fromEntries(new FormData(e.currentTarget));
+    const secondaryApp = initializeApp(firebaseApp.options, `cms-provision-${crypto.randomUUID()}`);
+    const provisionAuth = getAuth(secondaryApp);
+    let newlyCreatedAuthUser = null;
     try {
-      await api('/users', { method: 'POST', body });
+      try {
+        const credential = await createUserWithEmailAndPassword(provisionAuth, body.email, `${crypto.randomUUID()}Aa1!`);
+        newlyCreatedAuthUser = credential.user;
+      } catch (authError) {
+        if (authError.code !== 'auth/email-already-in-use') throw authError;
+      }
+      try {
+        await api('/users', { method: 'POST', body });
+      } catch (cmsError) {
+        if (newlyCreatedAuthUser) await deleteUser(newlyCreatedAuthUser).catch(() => {});
+        throw cmsError;
+      }
       setForm(false);
-      setUsers(await api('/users'));
-      try { await sendPasswordResetEmail(firebaseAuth, body.email); flash('Профилът е създаден. Изпратихме имейл за задаване на парола.'); }
+      api('/users').then(setUsers).catch((refreshError) => flash(refreshError.message));
+      try { await sendPasswordResetEmail(firebaseAuth, body.email); flash('Създадохме профила във Firebase и CMS. Изпратихме имейл за задаване на парола.'); }
       catch (mailError) { flash(`Профилът е създаден, но имейлът не беше изпратен: ${mailError.message}`); }
     } catch (err) {
       flash(err.message);
+    } finally {
+      await signOut(provisionAuth).catch(() => {});
+      await deleteApp(secondaryApp).catch(() => {});
     }
   }
 
@@ -308,7 +326,7 @@ function UsersPanel({ flash, actor }) {
           <section className="modal">
             <form onSubmit={save}>
               <h2>Добави редактор</h2>
-              <p className="sub">Първо създай акаунта във Firebase Authentication със същия имейл. След добавянето ще изпратим линк, с който потребителят сам ще зададе паролата си.</p>
+              <p className="sub">Панелът ще създаде акаунта във Firebase Authentication и CMS, след което ще изпрати линк, с който потребителят сам ще зададе паролата си.</p>
               <Field label="Име" name="name" required />
               <Field label="Имейл" name="email" type="email" required />
               <div className="field">
