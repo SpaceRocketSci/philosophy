@@ -189,6 +189,7 @@ function EntityPanel({ type, title, desc, flash }) {
               </div>
               <div className="field">
                 <label>{type === 'themes' ? 'CSS стилове (VS Code IDE)' : 'HTML структура (VS Code IDE)'}</label>
+                {type === 'templates' && <p className="sub template-token-help">В шаблона използвай {'{{title}}'}, {'{{summary}}'}, {'{{content}}'}, {'{{siteName}}'} и {'{{logo}}'}. Логото идва от „Структура на сайта“.</p>}
                 <VsCodeIde
                   mode={type === 'themes' ? 'theme' : 'template'}
                   value={code}
@@ -639,11 +640,12 @@ function FontsPanel({ flash }) {
   </>;
 }
 
-const DEFAULT_SITE_CONFIG = { headerTagline: '', footerText: '', searchEnabled: true, searchPlaceholder: 'Търси в сайта…', themeSwitcher: true, defaultTheme: 'system', siteBackgroundLight: '#faf8f3', siteBackgroundDark: '#121519', menu: [] };
+const DEFAULT_SITE_CONFIG = { headerTagline: '', footerText: '', searchEnabled: true, searchPlaceholder: 'Търси в сайта…', themeSwitcher: true, defaultTheme: 'system', siteBackgroundLight: '#faf8f3', siteBackgroundDark: '#121519', logoUrl: '', faviconUrl: '', menu: [] };
 
 function SiteStructurePanel({ flash, pages }) {
   const [config, setConfig] = useState(DEFAULT_SITE_CONFIG);
   const [saving, setSaving] = useState(false);
+  const [uploadingAsset, setUploadingAsset] = useState('');
   const pageOptions = pages.filter((page) => page.status === 'published');
   const groups = config.menu.filter((item) => item.kind === 'group');
 
@@ -668,6 +670,21 @@ function SiteStructurePanel({ flash, pages }) {
     });
   }
 
+  async function uploadBrandAsset(key, event) {
+    const input = event.currentTarget;
+    const file = input.files?.[0];
+    if (!file) return;
+    const form = new FormData();
+    form.append('file', file);
+    setUploadingAsset(key);
+    try {
+      const uploaded = await api('/media', { method: 'POST', body: form });
+      setConfig((current) => ({ ...current, [key]: uploaded.url }));
+      flash(key === 'logoUrl' ? 'Логото е качено. Запази структурата, за да го публикуваш.' : 'Favicon е качен. Запази структурата, за да го публикуваш.');
+    } catch (error) { flash(error.message); }
+    finally { setUploadingAsset(''); input.value = ''; }
+  }
+
   async function save(event) {
     event.preventDefault();
     try {
@@ -682,6 +699,13 @@ function SiteStructurePanel({ flash, pages }) {
   return <>
     <Heading title="Структура на сайта" desc="Header, менюта, търсачка и footer се споделят автоматично от всички публикувани страници." />
     <form className="panel site-structure-form" onSubmit={save}>
+      <section className="structure-section">
+        <div className="structure-heading"><i className="fa-solid fa-image" /><div><h3>Лого и favicon</h3><p>Общи визуални ресурси за header-а и всички страници. Качените файлове се използват и в шаблоните.</p></div></div>
+        <div className="brand-assets-grid">
+          <div className="brand-asset-card"><strong>Лого</strong>{config.logoUrl && <img className="brand-asset-preview logo-preview" src={config.logoUrl} alt="Преглед на логото" />}<label className="btn btn-light btn-small">{uploadingAsset === 'logoUrl' ? 'Качване…' : 'Качи лого'}<input hidden type="file" accept="image/png,image/jpeg,image/gif,image/webp" disabled={!!uploadingAsset} onChange={(event) => uploadBrandAsset('logoUrl', event)} /></label>{config.logoUrl && <button type="button" className="btn btn-light btn-small" onClick={() => setConfig({ ...config, logoUrl: '' })}>Премахни</button>}</div>
+          <div className="brand-asset-card"><strong>Favicon</strong>{config.faviconUrl && <img className="brand-asset-preview favicon-preview" src={config.faviconUrl} alt="Преглед на favicon" />}<label className="btn btn-light btn-small">{uploadingAsset === 'faviconUrl' ? 'Качване…' : 'Качи favicon'}<input hidden type="file" accept="image/png,image/jpeg,image/gif,image/webp,image/x-icon,image/vnd.microsoft.icon" disabled={!!uploadingAsset} onChange={(event) => uploadBrandAsset('faviconUrl', event)} /></label>{config.faviconUrl && <button type="button" className="btn btn-light btn-small" onClick={() => setConfig({ ...config, faviconUrl: '' })}>Премахни</button>}</div>
+        </div>
+      </section>
       <section className="structure-section">
         <div className="structure-heading"><i className="fa-solid fa-heading" /><div><h3>Header</h3><p>Общо подзаглавие до името на сайта.</p></div></div>
         <div className="field"><label>Кратък текст в header</label><input maxLength={120} value={config.headerTagline} onChange={(e) => setConfig({ ...config, headerTagline: e.target.value })} placeholder="Например: Идеи за смисъла на живота" /></div>
@@ -1017,9 +1041,11 @@ export default function App() {
 
   async function removePage(id) {
     if (!confirm('Да изтрия ли страницата?')) return;
-    await api(`/pages/${id}`, { method: 'DELETE' });
-    loadPages();
-    flash('Изтрито.');
+    try {
+      await api(`/pages/${id}`, { method: 'DELETE' });
+      setPages((current) => current.filter((page) => page.id !== id));
+      flash('Страницата е изтрита.');
+    } catch (error) { flash(error.message); }
   }
 
   async function decision(r, status) {
@@ -1321,7 +1347,7 @@ export default function App() {
             <EntityPanel
               type="templates"
               title="Шаблони"
-              desc="Подготви шаблони за различните типове страници."
+              desc="Подготви HTML шаблони и използвай общите logo и favicon настройки от структурата на сайта."
               flash={flash}
             />
           )}

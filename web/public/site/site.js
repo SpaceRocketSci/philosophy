@@ -133,6 +133,12 @@ async function render() {
 
     const brandText = document.querySelector('.brand-text');
     if (brandText) brandText.textContent = site.name || 'Философия';
+    const logo = document.querySelector('#site-logo');
+    const brandGlyph = document.querySelector('.site-brand .brand-glyph');
+    if (logo && siteConfig.logoUrl) { logo.src = siteConfig.logoUrl; logo.alt = site.name || 'Лого'; logo.hidden = false; if (brandGlyph) brandGlyph.hidden = true; }
+    else { if (logo) { logo.removeAttribute('src'); logo.hidden = true; } if (brandGlyph) brandGlyph.hidden = false; }
+    const favicon = document.querySelector('#site-favicon');
+    if (favicon) { favicon.href = siteConfig.faviconUrl || 'favicon.svg'; favicon.type = siteConfig.faviconUrl?.toLowerCase().endsWith('.ico') ? 'image/x-icon' : siteConfig.faviconUrl ? 'image/png' : 'image/svg+xml'; }
     const tagline = document.querySelector('#site-tagline');
     if (tagline) { tagline.textContent = siteConfig.headerTagline || ''; tagline.hidden = !siteConfig.headerTagline; }
 
@@ -188,6 +194,8 @@ async function render() {
     content.innerHTML = layout
       .replaceAll('{{title}}', esc(page.title))
       .replaceAll('{{summary}}', esc(page.summary))
+      .replaceAll('{{siteName}}', esc(site.name || 'Философия'))
+      .replaceAll('{{logo}}', siteConfig.logoUrl ? `<img src="${esc(siteConfig.logoUrl)}" alt="${esc(site.name || 'Лого')}" class="template-site-logo">` : '')
       .replaceAll('{{content}}', page.content || '');
 
     window.scrollTo({ top: 0, behavior: 'instant' });

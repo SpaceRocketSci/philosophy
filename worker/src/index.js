@@ -4,11 +4,12 @@ import sanitizeHtml from 'sanitize-html';
 const jwks = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const text = (value, limit = 10000) => String(value ?? '').trim().slice(0, limit);
 const hexColor = (value, fallback) => /^#[0-9a-f]{6}$/i.test(String(value || '')) ? String(value).toLowerCase() : fallback;
+const httpsAsset = value => { const source=text(value,500);if(!source)return '';try{const url=new URL(source);return url.protocol==='https:'&&!url.username&&!url.password?url.toString():''}catch{return ''} };
 const slugify = value => text(value, 120).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'page';
 const editorConfig = { bold:true,italic:true,underline:true,strike:true,headings:true,lists:true,taskLists:true,links:true,images:true,tables:true,code:true,alignment:true,blockquote:true,highlight:true,textColor:true,scriptText:true,animations:true };
 const safeOptions = {
   allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img','figure','figcaption','table','thead','tbody','tr','th','td','span','mark','sub','sup','u','s']),
-  allowedAttributes: { ...sanitizeHtml.defaults.allowedAttributes, a:['href','name','target','rel','download'], img:['src','alt','width','height','style','loading','data-animation'], figure:['style'], figcaption:['style'], td:['colspan','rowspan','style'], th:['colspan','rowspan','style'], span:['style'], mark:['data-color','style'], p:['style','data-animation'], h1:['style','data-animation'], h2:['style','data-animation'], h3:['style','data-animation'], blockquote:['style','data-animation'] },
+  allowedAttributes: { ...sanitizeHtml.defaults.allowedAttributes, a:['href','name','target','rel','download'], img:['src','alt','width','height','style','loading','data-animation','class'], figure:['style'], figcaption:['style'], td:['colspan','rowspan','style'], th:['colspan','rowspan','style'], span:['style'], mark:['data-color','style'], p:['style','data-animation'], h1:['style','data-animation'], h2:['style','data-animation'], h3:['style','data-animation'], blockquote:['style','data-animation'] },
   allowedStyles: { '*': { 'text-align': [/^(left|right|center|justify)$/], color: [/^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\))$/i], 'background-color': [/^(#[0-9a-f]{3,8}|rgb\([\d\s,.%]+\))$/i], display: [/^(block|inline|inline-block)$/], width: [/^(auto|\d+(?:\.\d+)?(?:px|%|vw))$/], 'max-width': [/^(none|\d+(?:\.\d+)?(?:px|%|vw))$/], height: [/^(auto|\d+(?:\.\d+)?(?:px|%|vh))$/], margin: [/^(auto|0|\d+(?:\.\d+)?(?:px|rem|em|%)\s*(auto|\d+(?:\.\d+)?(?:px|rem|em|%))?(?:\s*\d+(?:\.\d+)?(?:px|rem|em|%))?(?:\s*\d+(?:\.\d+)?(?:px|rem|em|%))?)$/], 'margin-top': [/^(auto|0|\d+(?:\.\d+)?(?:px|rem|em|%))$/], 'margin-bottom': [/^(auto|0|\d+(?:\.\d+)?(?:px|rem|em|%))$/], 'border-radius': [/^\d+(?:\.\d+)?(?:px|rem|em|%)$/], 'font-size': [/^\d+(?:\.\d+)?(?:px|rem|em|%)$/] } }
 };
 const MEDIA_TYPES = {
@@ -17,6 +18,7 @@ const MEDIA_TYPES = {
   jpeg: { mime: ['image/jpeg'], signature: bytes => bytes.length >= 3 && bytes[0] === 255 && bytes[1] === 216 && bytes[2] === 255 },
   gif: { mime: ['image/gif'], signature: bytes => ['GIF87a', 'GIF89a'].some(mark => new TextDecoder().decode(bytes.subarray(0, 6)) === mark) },
   webp: { mime: ['image/webp'], signature: bytes => bytes.length >= 12 && new TextDecoder().decode(bytes.subarray(0, 4)) === 'RIFF' && new TextDecoder().decode(bytes.subarray(8, 12)) === 'WEBP' },
+  ico: { mime: ['image/x-icon','image/vnd.microsoft.icon'], signature: bytes => bytes.length >= 22 && bytes[0] === 0 && bytes[1] === 0 && bytes[2] === 1 && bytes[3] === 0 },
   pdf: { mime: ['application/pdf'], signature: bytes => new TextDecoder().decode(bytes.subarray(0, 5)) === '%PDF-' },
   zip: { mime: ['application/zip', 'application/x-zip-compressed'], signature: bytes => bytes.length >= 4 && bytes[0] === 80 && bytes[1] === 75 && [3, 5, 7].includes(bytes[2]) && [4, 6, 8].includes(bytes[3]) },
   docx: { mime: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document'], signature: bytes => bytes.length >= 4 && bytes[0] === 80 && bytes[1] === 75 && [3, 5, 7].includes(bytes[2]) && [4, 6, 8].includes(bytes[3]) },
@@ -116,7 +118,7 @@ async function publish(env) {
   const existing = await github(null, env, path, { headers:{'X-GitHub-Api-Version':'2022-11-28'} });
   let sha;
   if (existing.ok) { const file=await existing.json(); sha=file.sha; if(file.encoding==='base64'){const binary=atob(file.content.replace(/\s/g,'')),decoded=new TextDecoder().decode(Uint8Array.from(binary,char=>char.charCodeAt(0)));if(decoded===serialized)return false;} }
-  else if (existing.status !== 404) throw new Error(`GitHub отказа да прочете content.json (${existing.status}).`);
+  else if (existing.status !== 404) { const detail=await existing.json().catch(()=>({})); throw new Error(`GitHub отказа да прочете content.json (${existing.status}): ${detail.message||'провери Contents: read and write правото, repository selection и одобрението на токена.'}`); }
   const [owner] = String(env.GITHUB_REPOSITORY).split('/');
   const body = { message:'Publish CMS content', branch, content:b64(new TextEncoder().encode(serialized)), committer:{name:env.OWNER_NAME||'Pages CMS',email:env.OWNER_EMAIL||`${owner}@users.noreply.github.com`} };
   if (sha) body.sha=sha;
@@ -263,7 +265,7 @@ async function handle(request, env) {
   }
   if(path==='/site-config'&&request.method==='GET'){
     const row=await first(env,'SELECT value FROM settings WHERE key=?','siteConfig');
-    const defaults={headerTagline:'',footerText:'',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',siteBackgroundLight:'#faf8f3',siteBackgroundDark:'#121519',menu:[]};
+    const defaults={headerTagline:'',footerText:'',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',siteBackgroundLight:'#faf8f3',siteBackgroundDark:'#121519',logoUrl:'',faviconUrl:'',menu:[]};
     try{return reply({...defaults,...(JSON.parse(row?.value||'null')||{})})}catch{return reply(defaults)}
   }
   if(path==='/site-config'&&request.method==='PUT'){
@@ -282,7 +284,8 @@ async function handle(request, env) {
       }
     }
     for(const item of menu)if(item.parentId){const parent=menu.find(row=>row.id===item.parentId);if(!parent||parent.kind!=='group'||item.kind!=='link')return reply({error:'Подменюто трябва да е връзка в съществуващ dropdown.'},400)}
-    const config={headerTagline:text(body.headerTagline,120),footerText:text(body.footerText,500),searchEnabled:!!body.searchEnabled,searchPlaceholder:text(body.searchPlaceholder,80)||'Търси в сайта…',themeSwitcher:body.themeSwitcher!==false,defaultTheme:['light','dark','system'].includes(body.defaultTheme)?body.defaultTheme:'system',siteBackgroundLight:hexColor(body.siteBackgroundLight,'#faf8f3'),siteBackgroundDark:hexColor(body.siteBackgroundDark,'#121519'),menu};
+    const logoUrl=httpsAsset(body.logoUrl),faviconUrl=httpsAsset(body.faviconUrl);if((body.logoUrl&&!logoUrl)||(body.faviconUrl&&!faviconUrl))return reply({error:'Логото и favicon трябва да използват HTTPS адрес.'},400);
+    const config={headerTagline:text(body.headerTagline,120),footerText:text(body.footerText,500),searchEnabled:!!body.searchEnabled,searchPlaceholder:text(body.searchPlaceholder,80)||'Търси в сайта…',themeSwitcher:body.themeSwitcher!==false,defaultTheme:['light','dark','system'].includes(body.defaultTheme)?body.defaultTheme:'system',siteBackgroundLight:hexColor(body.siteBackgroundLight,'#faf8f3'),siteBackgroundDark:hexColor(body.siteBackgroundDark,'#121519'),logoUrl,faviconUrl,menu};
     await run(env,'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','siteConfig',JSON.stringify(config));
     await publish(env);return reply({ok:true,published:true,...config});
   }
