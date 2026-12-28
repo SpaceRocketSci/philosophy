@@ -16,7 +16,10 @@ function makeEnv() {
     CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE review_requests(id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER, requester_id INTEGER, status TEXT DEFAULT 'pending', reviewer_id INTEGER, note TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE page_comments(id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER, user_id INTEGER, body TEXT);
-    CREATE TABLE chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, body TEXT);
+    CREATE TABLE conversations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, type TEXT, direct_key TEXT, created_by INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE conversation_members(conversation_id INTEGER, user_id INTEGER, joined_at TEXT DEFAULT CURRENT_TIMESTAMP, PRIMARY KEY(conversation_id,user_id));
+    CREATE TABLE forum_threads(id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, created_by INTEGER, title TEXT, body TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, body TEXT, conversation_id INTEGER, thread_id INTEGER, attachments TEXT DEFAULT '[]', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE page_drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, draft_key TEXT, page_id INTEGER, payload TEXT);
     CREATE TABLE media(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, path TEXT, url TEXT, size INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE teams(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, description TEXT, created_by INTEGER);
@@ -137,6 +140,39 @@ test('editor can withdraw their own pending page review request', async () => {
     const response = await callAs(env, editor, `/pages/${pageId}/review`, 'DELETE');
     assert.equal(response.status, 200);
     assert.equal(sqlite.prepare('SELECT status FROM review_requests WHERE page_id=?').get(pageId).status, 'withdrawn');
+  } finally { sqlite.close(); }
+});
+
+test('forum conversations create topics and accept thread replies', async () => {
+  const { env, sqlite } = makeEnv();
+  sqlite.prepare("INSERT INTO users(id,name,email,role) VALUES(1,'Owner','owner@example.test','owner')").run();
+  sqlite.prepare("INSERT INTO conversations(id,name,type,created_by) VALUES(1,'Общ чат','channel',1)").run();
+  try {
+    const created = await call(env, '/chat/conversations', 'POST', { type: 'forum', name: 'Философски въпроси' });
+    assert.equal(created.status, 200);
+    const forum = await created.json();
+    const topicResponse = await call(env, `/chat/conversations/${forum.id}/threads`, 'POST', { title: 'Какво е добродетел?', body: 'Отворена дискусия.' });
+    assert.equal(topicResponse.status, 200);
+    const topic = await topicResponse.json();
+    const reply = await call(env, `/chat/messages?conversationId=${forum.id}&threadId=${topic.id}`, 'POST', { body: 'Мисля, че започва с навик.' });
+    assert.equal(reply.status, 200);
+    assert.equal((await (await call(env, `/chat/messages?conversationId=${forum.id}&threadId=${topic.id}`, 'GET')).json()).length, 1);
+  } finally { sqlite.close(); }
+});
+
+test('direct message conversations are limited to their two members', async () => {
+  const { env, sqlite } = makeEnv();
+  const editor = { id: 2, name: 'Editor', email: 'editor@example.test', role: 'editor', active: 1 };
+  sqlite.prepare("INSERT INTO users(id,name,email,role) VALUES(2,'Editor','editor@example.test','editor')").run();
+  sqlite.prepare("INSERT INTO users(id,name,email,role) VALUES(3,'Writer','writer@example.test','editor')").run();
+  try {
+    const created = await callAs(env, editor, '/chat/conversations', 'POST', { type: 'dm', userId: 3 });
+    assert.equal(created.status, 200);
+    const conversation = await created.json();
+    const sent = await callAs(env, editor, `/chat/messages?conversationId=${conversation.id}`, 'POST', { body: 'Лично съобщение' });
+    assert.equal(sent.status, 200);
+    const denied = await call(env, `/chat/messages?conversationId=${conversation.id}`, 'GET');
+    assert.equal(denied.status, 403);
   } finally { sqlite.close(); }
 });
 

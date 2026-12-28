@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
 import { onAuthStateChanged, createUserWithEmailAndPassword, deleteUser, getAuth, sendPasswordResetEmail, signInWithEmailAndPassword, signOut } from 'firebase/auth';
 import { deleteApp, initializeApp } from 'firebase/app';
@@ -248,7 +248,7 @@ function UsersPanel({ flash, actor }) {
   const [rightsUser, setRightsUser] = useState(null);
   const [rightValues, setRightValues] = useState({ actions: {}, restrictPages: false, visiblePageIds: [] });
   const [availablePages, setAvailablePages] = useState([]);
-  const rightsList = [['dashboard.view','Табло'],['pages.view','Виждане на страници'],['pages.create','Създаване на страници'],['pages.edit','Редакция на страници'],['pages.rename','Преименуване на страници'],['pages.delete','Изтриване на страници'],['comments.view','Преглед на коментари'],['comments.create','Добавяне на коментари'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Преглед на чата'],['chat.send','Изпращане в чата'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['media.delete','Изтриване на файлове'],['fonts.view','Преглед на шрифтове'],['fonts.edit','Промяна на шрифтове'],['site-config.view','Преглед на структурата'],['site-config.edit','Промяна на структурата'],['themes.view','Преглед на теми'],['themes.create','Създаване на теми'],['themes.edit','Редакция на теми'],['themes.delete','Изтриване на теми'],['templates.view','Преглед на шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['settings.view','Преглед на настройки'],['settings.edit','Промяна на настройки'],['users.view','Преглед на потребители'],['users.create','Създаване на потребители'],['users.edit','Управление на потребители'],['users.delete','Изтриване на потребители'],['users.permissions','Управление на права'],['teams.view','Преглед на екипи'],['teams.create','Създаване на екипи'],['teams.edit','Редакция на екипи'],['teams.delete','Изтриване на екипи'],['sections.view','Преглед на секции'],['sections.create','Създаване на секции'],['sections.edit','Редакция на секции'],['sections.rename','Преименуване на секции'],['sections.delete','Изтриване на секции'],['sections.move-pages','Преместване на страници между секции']];
+  const rightsList = [['dashboard.view','Табло'],['pages.view','Виждане на страници'],['pages.create','Създаване на страници'],['pages.edit','Редакция на страници'],['pages.rename','Преименуване на страници'],['pages.delete','Изтриване на страници'],['comments.view','Преглед на коментари'],['comments.create','Добавяне на коментари'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Преглед на чата'],['chat.send','Изпращане в чата'],['chat.create','Създаване на канали/форум'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['media.delete','Изтриване на файлове'],['fonts.view','Преглед на шрифтове'],['fonts.edit','Промяна на шрифтове'],['site-config.view','Преглед на структурата'],['site-config.edit','Промяна на структурата'],['themes.view','Преглед на теми'],['themes.create','Създаване на теми'],['themes.edit','Редакция на теми'],['themes.delete','Изтриване на теми'],['templates.view','Преглед на шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['settings.view','Преглед на настройки'],['settings.edit','Промяна на настройки'],['users.view','Преглед на потребители'],['users.create','Създаване на потребители'],['users.edit','Управление на потребители'],['users.delete','Изтриване на потребители'],['users.permissions','Управление на права'],['teams.view','Преглед на екипи'],['teams.create','Създаване на екипи'],['teams.edit','Редакция на екипи'],['teams.delete','Изтриване на екипи'],['sections.view','Преглед на секции'],['sections.create','Създаване на секции'],['sections.edit','Редакция на секции'],['sections.rename','Преименуване на секции'],['sections.delete','Изтриване на секции'],['sections.move-pages','Преместване на страници между секции']];
 
   useEffect(() => {
     api('/users').then(setUsers).catch((e) => flash(e.message));
@@ -376,6 +376,148 @@ function UsersPanel({ flash, actor }) {
       </form></section></div>}
     </>
   );
+}
+
+function ChatPanel({ flash, user }) {
+  const [data, setData] = useState({ conversations: [], users: [] });
+  const [activeId, setActiveId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [threads, setThreads] = useState([]);
+  const [threadId, setThreadId] = useState(null);
+  const [body, setBody] = useState('');
+  const [attachments, setAttachments] = useState([]);
+  const [uploading, setUploading] = useState(false);
+  const [dialog, setDialog] = useState('');
+  const [conversationName, setConversationName] = useState('');
+  const [peerId, setPeerId] = useState('');
+  const [threadTitle, setThreadTitle] = useState('');
+  const [threadBody, setThreadBody] = useState('');
+  const [threadComposer, setThreadComposer] = useState(false);
+  const [notifications, setNotifications] = useState(() => localStorage.getItem(`cms-chat-notifications:${user.id}`) === 'on');
+  const lastMessages = useRef(new Map());
+  const conversation = data.conversations.find((item) => item.id === activeId) || null;
+
+  useEffect(() => {
+    let active = true;
+    const refresh = async (notify = false) => {
+      try {
+        const next = await api('/chat/conversations');
+        if (!active) return;
+        const prior = lastMessages.current;
+        if (notify && notifications && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+          for (const item of next.conversations) {
+            const oldId = prior.get(item.id);
+            if (prior.has(item.id) && item.last_message_id && oldId !== item.last_message_id && item.last_author_id !== user.id) {
+              const notice = new Notification(item.displayName || item.name, { body: item.last_message || 'Ново съобщение', icon: '../site/favicon.svg', tag: `cms-chat-${item.id}` });
+              notice.onclick = () => { window.focus(); setActiveId(item.id); };
+            }
+          }
+        }
+        lastMessages.current = new Map(next.conversations.map((item) => [item.id, item.last_message_id || null]));
+        setData(next);
+        setActiveId((current) => current && next.conversations.some((item) => item.id === current) ? current : (next.conversations[0]?.id || null));
+      } catch (error) { if (active) flash(error.message); }
+    };
+    refresh(false);
+    const timer = setInterval(() => refresh(true), 5000);
+    return () => { active = false; clearInterval(timer); };
+  }, [notifications, user.id]);
+
+  useEffect(() => {
+    setThreadId(null);
+    setThreadComposer(false);
+    if (conversation?.type === 'forum') api(`/chat/conversations/${conversation.id}/threads`).then(setThreads).catch((error) => flash(error.message));
+    else setThreads([]);
+  }, [activeId]);
+
+  useEffect(() => {
+    let active = true;
+    if (!conversation || (conversation.type === 'forum' && !threadId)) { setMessages([]); return () => { active = false; }; }
+    const refresh = () => api(`/chat/messages?conversationId=${conversation.id}${threadId ? `&threadId=${threadId}` : ''}`).then((next) => { if (active) setMessages(next); }).catch((error) => { if (active) flash(error.message); });
+    refresh();
+    const timer = setInterval(refresh, 4000);
+    return () => { active = false; clearInterval(timer); };
+  }, [activeId, threadId]);
+
+  async function createConversation(event) {
+    event.preventDefault();
+    try {
+      const created = dialog === 'dm'
+        ? await api('/chat/conversations', { method: 'POST', body: { type: 'dm', userId: Number(peerId) } })
+        : await api('/chat/conversations', { method: 'POST', body: { type: dialog, name: conversationName } });
+      const next = await api('/chat/conversations');
+      setData(next); setActiveId(created.id); setDialog(''); setConversationName(''); setPeerId('');
+    } catch (error) { flash(error.message); }
+  }
+
+  async function uploadFiles(event) {
+    const input = event.currentTarget;
+    const files = [...(input.files || [])];
+    if (!files.length) return;
+    setUploading(true);
+    try {
+      const uploaded = [];
+      for (const file of files.slice(0, 5 - attachments.length)) {
+        const form = new FormData(); form.append('file', file);
+        uploaded.push(await api('/media', { method: 'POST', body: form }));
+      }
+      setAttachments((current) => [...current, ...uploaded]);
+      if (files.length > uploaded.length) flash('Към едно съобщение можеш да добавиш до 5 файла.');
+    } catch (error) { flash(error.message); }
+    finally { setUploading(false); input.value = ''; }
+  }
+
+  async function sendMessage(event) {
+    event.preventDefault();
+    if (!conversation || (!body.trim() && !attachments.length)) return;
+    try {
+      await api('/chat/messages', { method: 'POST', body: { conversationId: conversation.id, threadId, body: body.trim(), attachments: attachments.map((file) => file.id) } });
+      setBody(''); setAttachments([]);
+      const next = await api(`/chat/messages?conversationId=${conversation.id}${threadId ? `&threadId=${threadId}` : ''}`); setMessages(next);
+    } catch (error) { flash(error.message); }
+  }
+
+  async function createThread(event) {
+    event.preventDefault();
+    if (!conversation) return;
+    try {
+      const thread = await api(`/chat/conversations/${conversation.id}/threads`, { method: 'POST', body: { title: threadTitle, body: threadBody } });
+      setThreadTitle(''); setThreadBody(''); setThreadComposer(false); setThreads(await api(`/chat/conversations/${conversation.id}/threads`)); setThreadId(thread.id);
+    } catch (error) { flash(error.message); }
+  }
+
+  async function toggleNotifications() {
+    if (typeof Notification === 'undefined') { flash('Този браузър не поддържа известия.'); return; }
+    const permission = Notification.permission === 'default' ? await Notification.requestPermission() : Notification.permission;
+    const enabled = permission === 'granted'; setNotifications(enabled); localStorage.setItem(`cms-chat-notifications:${user.id}`, enabled ? 'on' : 'off');
+    flash(enabled ? 'Известията в браузъра са включени.' : 'Браузърът не разреши известията.');
+  }
+
+  return <section className="conversation-panel">
+    <aside className="conversation-sidebar">
+      <header><strong>Разговори</strong><div><button className="icon-button" type="button" title="Нов личен чат" onClick={() => setDialog('dm')}><i className="fa-solid fa-user-plus" /></button>{['owner','admin'].includes(user.role) && <button className="icon-button" type="button" title="Нов канал или форум" onClick={() => setDialog('channel')}><i className="fa-solid fa-plus" /></button>}</div></header>
+      <div className="conversation-nav-list">
+        {data.conversations.map((item) => <button key={item.id} className={item.id === activeId ? 'active' : ''} onClick={() => setActiveId(item.id)}><i className={`fa-solid ${item.type === 'forum' ? 'fa-comments' : item.type === 'dm' ? 'fa-user' : 'fa-hashtag'}`} /><span>{item.displayName || item.name}</span>{item.last_author_id && item.last_author_id !== user.id && lastMessages.current.get(item.id) !== item.last_message_id && <i className="conversation-unread" />}</button>)}
+      </div>
+      <button className={`conversation-notifications ${notifications ? 'enabled' : ''}`} onClick={toggleNotifications}><i className={`fa-solid ${notifications ? 'fa-bell' : 'fa-bell-slash'}`} />{notifications ? 'Известията са включени' : 'Включи известията'}</button>
+    </aside>
+    <div className="conversation-main">
+      {conversation ? <>
+        <header className="conversation-header"><div><h2>{threadId ? threads.find((thread) => thread.id === threadId)?.title : (conversation.displayName || conversation.name)}</h2><small>{threadId ? `Тема във форум · ${conversation.displayName}` : conversation.type === 'forum' ? 'Форум · избери тема или започни нова' : conversation.type === 'dm' ? 'Личен чат' : 'Канал'}</small></div>
+          {conversation.type === 'forum' && threadId && <button className="btn btn-light btn-small" onClick={() => setThreadId(null)}>← Всички теми</button>}
+          {conversation.type === 'forum' && !threadId && <button className="btn btn-primary btn-small" onClick={() => setThreadComposer((open) => !open)}>＋ Нова тема</button>}
+        </header>
+        {conversation.type === 'forum' && !threadId ? <div className="forum-content">
+          {threadComposer && <form className="forum-compose" onSubmit={createThread}><input value={threadTitle} onChange={(event) => setThreadTitle(event.target.value)} placeholder="Заглавие на темата" maxLength={160} required /><textarea value={threadBody} onChange={(event) => setThreadBody(event.target.value)} placeholder="Започни разговора…" maxLength={3000} required /><button className="btn btn-primary btn-small">Публикувай тема</button></form>}
+          {threads.length ? threads.map((thread) => <button className="forum-thread-card" key={thread.id} onClick={() => setThreadId(thread.id)}><span><strong>{thread.title}</strong><small>{thread.author} · {day(thread.created_at)}</small><p>{thread.body}</p></span><b>{thread.reply_count} отг.</b></button>) : <Empty title="Форумът е празен" text="Започни първата тема за дискусия." />}
+        </div> : <>
+          <div className="conversation-messages" aria-live="polite">{threadId && threads.find((thread) => thread.id === threadId) && <article className="conversation-message forum-opening-post"><div className="avatar">{initials(threads.find((thread) => thread.id === threadId).author)}</div><div className="conversation-message-body"><header><strong>{threads.find((thread) => thread.id === threadId).author}</strong><small>{day(threads.find((thread) => thread.id === threadId).created_at)} · начал/а темата</small></header><p>{threads.find((thread) => thread.id === threadId).body}</p></div></article>}{messages.map((message) => <article className={`conversation-message ${message.user_id === user.id ? 'mine' : ''}`} key={message.id}><div className="avatar">{initials(message.author)}</div><div className="conversation-message-body"><header><strong>{message.author}</strong><small>{day(message.created_at)}</small></header>{message.body && <p>{message.body}</p>}{message.attachments?.length > 0 && <div className="chat-attachments">{message.attachments.map((file) => <a key={file.id} href={file.url} target="_blank" rel="noreferrer"><i className="fa-solid fa-paperclip" />{file.name}</a>)}</div>}</div></article>)}</div>
+          <form className="conversation-compose" onSubmit={sendMessage}><div className="chat-staged-files">{attachments.map((file) => <span key={file.id}><i className="fa-solid fa-paperclip" />{file.name}<button type="button" aria-label={`Премахни ${file.name}`} onClick={() => setAttachments((current) => current.filter((entry) => entry.id !== file.id))}>×</button></span>)}</div><div className="conversation-compose-row"><label className={`chat-upload-btn ${uploading ? 'disabled' : ''}`} title="Прикачи файл"><i className={`fa-solid ${uploading ? 'fa-spinner fa-spin' : 'fa-paperclip'}`} /><input type="file" multiple hidden disabled={uploading || attachments.length >= 5} onChange={uploadFiles} /></label><textarea value={body} onChange={(event) => setBody(event.target.value)} onKeyDown={(event) => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); event.currentTarget.form?.requestSubmit(); } }} placeholder="Напиши съобщение… · Ctrl+Enter за изпращане" maxLength={3000} rows={2} /><button className="btn btn-primary" disabled={uploading || (!body.trim() && !attachments.length)}>Изпрати</button></div></form>
+        </>}
+      </> : <Empty title="Няма разговори" text="Създай личен чат или помоли собственик/администратор да добави канал." />}
+    </div>
+    {dialog && <div className="modal-backdrop"><section className="modal"><form onSubmit={createConversation}><h2>{dialog === 'dm' ? 'Нов личен чат' : dialog === 'forum' ? 'Нов форум' : 'Нов канал'}</h2>{dialog === 'dm' ? <div className="field"><label>Потребител</label><select value={peerId} onChange={(event) => setPeerId(event.target.value)} required><option value="">Избери потребител</option>{data.users.map((person) => <option value={person.id} key={person.id}>{person.name} · {person.email}</option>)}</select></div> : <><div className="field"><label>Тип</label><select value={dialog} onChange={(event) => setDialog(event.target.value)}><option value="channel">Канал за разговори</option><option value="forum">Форум с теми</option></select></div><div className="field"><label>Име</label><input value={conversationName} onChange={(event) => setConversationName(event.target.value)} maxLength={100} required placeholder={dialog === 'forum' ? 'Например: Идеи за дискусия' : 'Например: редакторски екип'} /></div></>}<div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => setDialog('')}>Отказ</button><button className="btn btn-primary">Създай</button></div></form></section></div>}
+  </section>;
 }
 
 function SectionsPanel({ flash, actor }) {
@@ -524,7 +666,7 @@ function TeamsPanel({ flash, actor }) {
       <div className="field"><label>Редактори</label><div className="team-choice-list">{data.users.filter((u) => u.role === 'editor' || actor.role === 'owner').map((u) => <label key={u.id} className="team-choice"><input type="checkbox" checked={memberIds.includes(u.id)} onChange={(e) => setMemberIds((ids) => e.target.checked ? [...ids, u.id] : ids.filter((id) => id !== u.id))} /><span>{u.name}<small>{u.email} · {roles[u.role]}</small></span></label>)}</div></div>
       <div className="field"><label>Страници и права</label><div className="team-page-list">{data.pages.map((page) => { const flags = pageAccess[page.id] || {}; return <div className="team-page-row" key={page.id}><strong>{page.title}</strong><label><input type="checkbox" checked={!!flags.canView} onChange={(e) => setPageFlag(page.id, 'canView', e.target.checked)} /> Преглед</label><label><input type="checkbox" checked={!!flags.canEdit} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canEdit', e.target.checked)} /> Редакция</label><label><input type="checkbox" checked={!!flags.canComment} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canComment', e.target.checked)} /> Коментари</label></div>; })}</div></div>
       <div className="field"><label>Секции и права за всички страници в тях</label><div className="team-page-list">{data.sections.map((section) => { const flags = sectionAccess[section.id] || {}; return <div className="team-page-row" key={section.id}><strong>{section.name}</strong><label><input type="checkbox" checked={!!flags.canView} onChange={(e) => setSectionFlag(section.id, 'canView', e.target.checked)} /> Преглед</label><label><input type="checkbox" checked={!!flags.canEdit} disabled={!flags.canView} onChange={(e) => setSectionFlag(section.id, 'canEdit', e.target.checked)} /> Редакция</label><label><input type="checkbox" checked={!!flags.canComment} disabled={!flags.canView} onChange={(e) => setSectionFlag(section.id, 'canComment', e.target.checked)} /> Коментари</label></div>; })}{!data.sections.length && <p className="section-no-pages">Първо създай секция в „Секции“.</p>}</div></div>
-      <div className="field"><label>Права за екипа</label><div className="rights-grid">{[['pages.create','Създаване на страници'],['pages.delete','Изтриване на страници'],['pages.rename','Преименуване на страници'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Общ чат'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['themes.view','Теми'],['templates.view','Шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['templates.delete','Изтриване на шаблони'],['settings.view','Настройки'],['users.view','Потребители'],['teams.view','Екипи'],['sections.view','Преглед на секции'],['sections.create','Създаване на секции'],['sections.edit','Редакция на секции'],['sections.rename','Преименуване на секции'],['sections.delete','Изтриване на секции'],['sections.move-pages','Преместване на страници между секции']].map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={teamActions[key] !== false} onChange={(e) => setTeamActions((v) => ({ ...v, [key]: e.target.checked }))} />{label}</label>)}</div></div>
+      <div className="field"><label>Права за екипа</label><div className="rights-grid">{[['pages.create','Създаване на страници'],['pages.delete','Изтриване на страници'],['pages.rename','Преименуване на страници'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Общ чат'],['chat.send','Изпращане в чата'],['chat.create','Създаване на канали/форум'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['themes.view','Теми'],['templates.view','Шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['templates.delete','Изтриване на шаблони'],['settings.view','Настройки'],['users.view','Потребители'],['teams.view','Екипи'],['sections.view','Преглед на секции'],['sections.create','Създаване на секции'],['sections.edit','Редакция на секции'],['sections.rename','Преименуване на секции'],['sections.delete','Изтриване на секции'],['sections.move-pages','Преместване на страници между секции']].map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={teamActions[key] !== false} onChange={(e) => setTeamActions((v) => ({ ...v, [key]: e.target.checked }))} />{label}</label>)}</div></div>
       <div className="modal-actions"><button type="button" className="btn btn-light" disabled={saving} onClick={() => { setDialogOpen(false); setEditing(null); }}>Отказ</button><button className="btn btn-primary" disabled={saving}>{saving ? 'Запазване…' : 'Запази екипа'}</button></div>
     </form></section></div>}
   </>;
@@ -907,7 +1049,6 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [pages, setPages] = useState([]);
   const [reviews, setReviews] = useState([]);
-  const [messages, setMessages] = useState([]);
   const [comments, setComments] = useState([]);
   const [selected, setSelected] = useState(null);
   const [modal, setModal] = useState('');
@@ -993,21 +1134,6 @@ export default function App() {
     if (!user) return;
     if (view === 'review' && isAdmin) {
       api('/reviews').then(setReviews).catch((e) => flash(e.message));
-    }
-    if (view === 'chat') {
-      let live = true;
-      const poll = () =>
-        api('/chat')
-          .then((x) => {
-            if (live) setMessages(x);
-          })
-          .catch(() => {});
-      poll();
-      const t = setInterval(poll, 5000);
-      return () => {
-        live = false;
-        clearInterval(t);
-      };
     }
   }, [view, user]);
 
@@ -1186,15 +1312,6 @@ export default function App() {
     } catch (e) {
       flash(e.message);
     }
-  }
-
-  async function sendChat(e) {
-    e.preventDefault();
-    const body = e.currentTarget.body.value.trim();
-    if (!body) return;
-    await api('/chat', { method: 'POST', body: { body } });
-    e.currentTarget.reset();
-    setMessages(await api('/chat'));
   }
 
   return (
@@ -1436,40 +1553,7 @@ export default function App() {
             </>
           )}
 
-          {view === 'chat' && (
-            <>
-              <Heading
-                title="Общ чат"
-                desc="Обсъждайте идеи и координирайте редакциите в екипа."
-              />
-              <section className="panel chat-panel">
-                <div className="chat-messages">
-                  {messages.map((m) => (
-                    <div className="chat-message" key={m.id}>
-                      <div className="avatar">{initials(m.author)}</div>
-                      <div>
-                        <strong>
-                          {m.author} <span className="role-chip">{roles[m.role]}</span>
-                        </strong>
-                        <small>{day(m.created_at)}</small>
-                        <p>{m.body}</p>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                <form className="chat-form" onSubmit={sendChat}>
-                  <textarea
-                    name="body"
-                    required
-                    maxLength="3000"
-                    rows="2"
-                    placeholder="Напиши съобщение за екипа…"
-                  />
-                  <button className="btn btn-primary">Изпрати</button>
-                </form>
-              </section>
-            </>
-          )}
+          {view === 'chat' && <ChatPanel flash={flash} user={user} />}
 
           {view === 'media' && <MediaPanel flash={flash} />}
           {view === 'fonts' && <FontsPanel flash={flash} />}
