@@ -85,7 +85,7 @@ function PageRows({ pages, open, comments, remove, isAdmin }) {
   );
 }
 
-function EntityPanel({ type, title, desc, flash }) {
+function EntityPanel({ type, title, desc, flash, actor }) {
   const [items, setItems] = useState([]);
   const [form, setForm] = useState(false);
   const [code, setCode] = useState('');
@@ -122,6 +122,23 @@ function EntityPanel({ type, title, desc, flash }) {
     setForm(true);
   }
 
+  async function duplicate(item) {
+    try {
+      await api(`/${type}`, { method: 'POST', body: { name: `${item.name} (копие)`, description: item.description || '', [type === 'themes' ? 'styles' : 'markup']: type === 'themes' ? item.styles || '' : item.markup || '' } });
+      setItems(await api(`/${type}`));
+      flash('Шаблонът е дублиран.');
+    } catch (error) { flash(error.message); }
+  }
+
+  async function remove(item) {
+    if (!confirm(`Да изтрия ли шаблона „${item.name}“?`)) return;
+    try {
+      await api(`/${type}/${item.id}`, { method: 'DELETE' });
+      setItems(await api(`/${type}`));
+      flash('Шаблонът е изтрит.');
+    } catch (error) { flash(error.message); }
+  }
+
   return (
     <>
       <Heading
@@ -154,6 +171,8 @@ function EntityPanel({ type, title, desc, flash }) {
                 <button className="btn btn-light btn-small" onClick={() => edit(x)}>
                   Отвори в VS Code IDE
                 </button>
+                {type === 'templates' && <button className="btn btn-light btn-small" onClick={() => duplicate(x)}>Дублирай</button>}
+                {type === 'templates' && ['owner','admin'].includes(actor?.role) && <button className="btn btn-light btn-small" onClick={() => remove(x)}>Изтрий</button>}
                 {type === 'themes' && x.active === 0 && (
                   <button
                     className="btn btn-light btn-small"
@@ -346,6 +365,7 @@ function UsersPanel({ flash, actor }) {
       {rightsUser && <div className="modal-backdrop"><section className="modal code-modal"><form onSubmit={saveRights}>
         <h2>Права: {rightsUser.name}</h2><p className="sub">Изключените действия се блокират и от API. Ролята собственик не се ограничава.</p>
         <div className="rights-grid">{rightsList.map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={rightValues.actions[key] !== false} onChange={(e) => setRightValues((v) => ({ ...v, actions: { ...v.actions, [key]: e.target.checked } }))} />{label}</label>)}</div>
+        <label className="team-choice"><input type="checkbox" checked={rightValues.actions['templates.delete'] !== false} onChange={(e) => setRightValues((v) => ({ ...v, actions: { ...v.actions, 'templates.delete': e.target.checked } }))} />Изтриване на шаблони</label>
         <div className="field"><label className="team-choice"><input type="checkbox" checked={rightValues.restrictPages} onChange={(e) => setRightValues((v) => ({ ...v, restrictPages: e.target.checked }))} />Ограничи до избрани страници</label></div>
         {rightValues.restrictPages && <div className="team-choice-list">{availablePages.map((page) => <label className="team-choice" key={page.id}><input type="checkbox" checked={rightValues.visiblePageIds.includes(page.id)} onChange={(e) => setRightValues((v) => ({ ...v, visiblePageIds: e.target.checked ? [...v.visiblePageIds, page.id] : v.visiblePageIds.filter((id) => id !== page.id) }))} />{page.title}</label>)}</div>}
         <div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => setRightsUser(null)}>Отказ</button><button className="btn btn-primary">Запази правата</button></div>
@@ -409,7 +429,7 @@ function TeamsPanel({ flash, actor }) {
       <Field label="Описание" value={description} onChange={(e) => setDescription(e.target.value)} />
       <div className="field"><label>Редактори</label><div className="team-choice-list">{data.users.filter((u) => u.role === 'editor' || actor.role === 'owner').map((u) => <label key={u.id} className="team-choice"><input type="checkbox" checked={memberIds.includes(u.id)} onChange={(e) => setMemberIds((ids) => e.target.checked ? [...ids, u.id] : ids.filter((id) => id !== u.id))} /><span>{u.name}<small>{u.email} · {roles[u.role]}</small></span></label>)}</div></div>
       <div className="field"><label>Страници и права</label><div className="team-page-list">{data.pages.map((page) => { const flags = pageAccess[page.id] || {}; return <div className="team-page-row" key={page.id}><strong>{page.title}</strong><label><input type="checkbox" checked={!!flags.canView} onChange={(e) => setPageFlag(page.id, 'canView', e.target.checked)} /> Преглед</label><label><input type="checkbox" checked={!!flags.canEdit} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canEdit', e.target.checked)} /> Редакция</label><label><input type="checkbox" checked={!!flags.canComment} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canComment', e.target.checked)} /> Коментари</label></div>; })}</div></div>
-      <div className="field"><label>Права за екипа</label><div className="rights-grid">{[['pages.create','Създаване на страници'],['pages.delete','Изтриване на страници'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Общ чат'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['themes.view','Теми'],['templates.view','Шаблони'],['settings.view','Настройки'],['users.view','Потребители'],['teams.view','Екипи']].map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={teamActions[key] !== false} onChange={(e) => setTeamActions((v) => ({ ...v, [key]: e.target.checked }))} />{label}</label>)}</div></div>
+      <div className="field"><label>Права за екипа</label><div className="rights-grid">{[['pages.create','Създаване на страници'],['pages.delete','Изтриване на страници'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Общ чат'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['themes.view','Теми'],['templates.view','Шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['templates.delete','Изтриване на шаблони'],['settings.view','Настройки'],['users.view','Потребители'],['teams.view','Екипи']].map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={teamActions[key] !== false} onChange={(e) => setTeamActions((v) => ({ ...v, [key]: e.target.checked }))} />{label}</label>)}</div></div>
       <div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => { setDialogOpen(false); setEditing(null); }}>Отказ</button><button className="btn btn-primary">Запази екипа</button></div>
     </form></section></div>}
   </>;
@@ -1340,6 +1360,7 @@ export default function App() {
               type="themes"
               title="Теми"
               desc="Добави и опиши темите на сайта."
+              actor={user}
               flash={flash}
             />
           )}
@@ -1348,6 +1369,7 @@ export default function App() {
               type="templates"
               title="Шаблони"
               desc="Подготви HTML шаблони и използвай общите logo и favicon настройки от структурата на сайта."
+              actor={user}
               flash={flash}
             />
           )}

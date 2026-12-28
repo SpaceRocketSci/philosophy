@@ -170,7 +170,7 @@ async function handle(request, env) {
     if(path==='/site-config')return request.method==='GET'?'site-config.view':'site-config.edit';
     if(path==='/settings')return request.method==='GET'?'settings.view':'settings.edit';
     if(path==='/themes')return request.method==='GET'?'themes.view':'themes.create';if(path.startsWith('/themes/'))return request.method==='DELETE'?'themes.delete':'themes.edit';
-    if(path==='/templates')return request.method==='GET'?'templates.view':'templates.create';if(path.startsWith('/templates/'))return 'templates.edit';
+    if(path==='/templates')return request.method==='GET'?'templates.view':'templates.create';if(path.startsWith('/templates/'))return request.method==='DELETE'?'templates.delete':'templates.edit';
     if(path==='/users')return request.method==='GET'?'users.view':'users.create';
     if(/^\/users\/\d+\/permissions$/.test(path))return 'users.permissions';
     if(/^\/users\/\d+$/.test(path))return request.method==='DELETE'?'users.delete':'users.edit';
@@ -298,7 +298,7 @@ async function handle(request, env) {
   if(path==='/templates'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT * FROM templates ORDER BY id'))}
   if(path==='/templates'&&request.method==='POST'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const body=await request.json(),name=text(body.name,100);if(!name)return reply({error:'Въведи име на шаблон.'},400);const result=await run(env,'INSERT INTO templates(name,description,markup) VALUES(?,?,?)',name,text(body.description,500),text(body.markup,50000));await publish(env);return reply({...await first(env,'SELECT * FROM templates WHERE id=?',result.meta.last_row_id),published:true})}
   const templateMatch=path.match(/^\/templates\/(\d+)$/);if(templateMatch&&request.method==='PUT'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);const id=Number(templateMatch[1]),body=await request.json();if(!await first(env,'SELECT id FROM templates WHERE id=?',id))return reply({error:'Шаблонът не е намерен.'},404);await run(env,'UPDATE templates SET name=?,description=?,markup=? WHERE id=?',text(body.name,100)||'Шаблон',text(body.description,500),text(body.markup,50000),id);await publish(env);return reply(await first(env,'SELECT * FROM templates WHERE id=?',id))}
-  if(templateMatch&&request.method==='DELETE'){if(user.role!=='owner')return reply({error:'Само собственикът може да изтрива шаблони.'},403);await run(env,'DELETE FROM templates WHERE id=?',Number(templateMatch[1]));await publish(env);return reply({ok:true})}
+  if(templateMatch&&request.method==='DELETE'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);await run(env,'DELETE FROM templates WHERE id=?',Number(templateMatch[1]));await publish(env);return reply({ok:true})}
   if(path==='/media'&&request.method==='GET'){if(!requireRole('owner','admin','editor'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT id,name,url,size,created_at updated_at FROM media ORDER BY created_at DESC'))}
   if(path==='/media'&&request.method==='POST'){
     if(!requireRole('owner','admin','editor'))return reply({error:'Нямаш права.'},403);
