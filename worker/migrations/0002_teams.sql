@@ -1,0 +1,26 @@
+CREATE TABLE IF NOT EXISTS teams (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS team_members (
+  team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY(team_id,user_id)
+);
+CREATE TABLE IF NOT EXISTS team_pages (
+  team_id INTEGER NOT NULL REFERENCES teams(id) ON DELETE CASCADE,
+  page_id INTEGER NOT NULL REFERENCES pages(id) ON DELETE CASCADE,
+  can_view INTEGER NOT NULL DEFAULT 1,
+  can_edit INTEGER NOT NULL DEFAULT 1,
+  can_comment INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY(team_id,page_id)
+);
+CREATE TABLE IF NOT EXISTS access_overrides (
+  subject_type TEXT NOT NULL CHECK(subject_type IN ('user','team')),
+  subject_id INTEGER NOT NULL,
+  permissions TEXT NOT NULL DEFAULT '{}',
+  PRIMARY KEY(subject_type,subject_id)
+);
