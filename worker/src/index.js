@@ -104,6 +104,13 @@ async function github(request, env, path, init = {}) {
   return response;
 }
 
+async function githubFailure(response, action) {
+  const raw=await response.text();let detail={};try{detail=JSON.parse(raw)}catch{}
+  const reason=detail.message||raw.trim().replace(/\s+/g,' ').slice(0,400)||'GitHub не върна описание на отказа.';
+  const requestId=response.headers.get('x-github-request-id');
+  return `${action} (${response.status}): ${reason}${requestId?` · GitHub request ID ${requestId}`:''}`;
+}
+
 async function publish(env) {
   const pages = await rows(env, "SELECT title,slug,summary,content,template FROM pages WHERE status='published' ORDER BY id");
   const templates = await rows(env, 'SELECT name,markup FROM templates ORDER BY id');
@@ -118,7 +125,7 @@ async function publish(env) {
   const existing = await github(null, env, path, { headers:{'X-GitHub-Api-Version':'2022-11-28'} });
   let sha;
   if (existing.ok) { const file=await existing.json(); sha=file.sha; if(file.encoding==='base64'){const binary=atob(file.content.replace(/\s/g,'')),decoded=new TextDecoder().decode(Uint8Array.from(binary,char=>char.charCodeAt(0)));if(decoded===serialized)return false;} }
-  else if (existing.status !== 404) { const detail=await existing.json().catch(()=>({})); throw new Error(`GitHub отказа да прочете content.json (${existing.status}): ${detail.message||'провери Contents: read and write правото, repository selection и одобрението на токена.'}`); }
+  else if (existing.status !== 404) throw new Error(`${await githubFailure(existing,'GitHub отказа да прочете content.json.')} Провери Content read/write, repository selection и одобрение на токена.`);
   const [owner] = String(env.GITHUB_REPOSITORY).split('/');
   const body = { message:'Publish CMS content', branch, content:b64(new TextEncoder().encode(serialized)), committer:{name:env.OWNER_NAME||'Pages CMS',email:env.OWNER_EMAIL||`${owner}@users.noreply.github.com`} };
   if (sha) body.sha=sha;
