@@ -202,8 +202,8 @@ function EntityPanel({ type, title, desc, flash, actor }) {
       </section>
 
       {form && (
-        <div className="modal-backdrop">
-          <section className="modal code-modal">
+        <div className="modal-backdrop entity-editor-backdrop">
+          <section className="modal code-modal entity-editor-modal">
             <form onSubmit={save}>
               <h2>
                 {editing ? 'Редактирай' : 'Нов'} {type === 'themes' ? 'тема' : 'шаблон'}
@@ -216,7 +216,7 @@ function EntityPanel({ type, title, desc, flash, actor }) {
                 <label>{type === 'themes' ? 'CSS стилове (VS Code IDE)' : 'HTML структура (VS Code IDE)'}</label>
                 {type === 'templates' && <p className="sub template-token-help">Шаблонът оформя една страница. Използвай {'{{title}}'}, {'{{summary}}'}, {'{{content}}'}, {'{{siteName}}'} и {'{{logo}}'}. Можеш да го редактираш визуално или с HTML/CSS.</p>}
                 {type === 'templates' && <div className="template-editor-modes"><button type="button" className={`btn btn-small ${editorMode === 'visual' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('visual')}><i className="fa-solid fa-wand-magic-sparkles" /> Визуално</button><button type="button" className={`btn btn-small ${editorMode === 'code' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('code')}><i className="fa-solid fa-code" /> HTML/CSS код</button></div>}
-                {type === 'templates' && editorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={code || DEFAULT_PAGE_TEMPLATE} onChange={setCode} siteTheme="light" /></div> : <VsCodeIde mode={type === 'themes' ? 'theme' : 'template'} value={code} onChange={setCode} height="440px" />}
+                {type === 'templates' && editorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={code || DEFAULT_PAGE_TEMPLATE} onChange={setCode} siteTheme="light" /></div> : <VsCodeIde mode={type === 'themes' ? 'theme' : 'template'} value={code} onChange={setCode} height="calc(100vh - 250px)" />}
                 <input type="hidden" name={type === 'themes' ? 'styles' : 'markup'} value={code} readOnly />
               </div>
               <div className="modal-actions">

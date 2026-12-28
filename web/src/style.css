@@ -1431,7 +1431,16 @@ h2 { font: 700 28px var(--serif); letter-spacing: -0.8px; margin: 10px 0 8px; }
 .template-editor-modes { margin-bottom: 10px; }
 .template-visual-editor { height: min(64vh, 700px); min-height: 420px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; }
 .template-visual-editor > .studio-shell { height: 100%; }
+.entity-editor-backdrop { padding: 0; place-items: stretch; }
+.entity-editor-modal { display: flex; flex-direction: column; width: 100vw; max-width: none; height: 100vh; max-height: 100vh; padding: 18px 24px; border-radius: 0; }
+.entity-editor-modal > form { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.entity-editor-modal .field { display: flex; flex: 1; flex-direction: column; min-height: 0; margin-bottom: 12px; }
+.entity-editor-modal .template-visual-editor { flex: 1; height: auto; min-height: 0; }
+.entity-editor-modal .template-visual-editor > .studio-shell { min-height: 0; }
+.entity-editor-modal .field > .vsc-workbench { flex: 1; min-height: 0; }
+.entity-editor-modal .modal-actions { flex: 0 0 auto; }
 @media (max-width: 680px) {
+  .entity-editor-modal { padding: 12px; }
   .section-manager-card > header, .section-page-row { align-items: stretch; flex-direction: column; }
   .section-manager-card > header .row-actions { justify-content: flex-start; }
   .section-page-row label { justify-content: space-between; }
