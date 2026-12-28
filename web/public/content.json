@@ -4,6 +4,10 @@
     {
       "name": "Философски текст",
       "markup": "<article>\r\n  <p style=\"color:#73766f;text-align:center\">ТЕКСТОВЕ И ИДЕИ · {{siteName}}</p>\r\n  <h1 style=\"text-align:center\">{{title}}</h1>\r\n  <p style=\"text-align:center;color:#62665f\">{{summary}}</p>\r\n  <hr />\r\n  <div>{{content}}</div>\r\n</article>"
+    },
+    {
+      "name": "Страница с лого",
+      "markup": "<article>\r\n  <p style=\"text-align:center\">{{logo}}</p>\r\n  <p style=\"text-align:center;color:#73766f\">{{siteName}}</p>\r\n  <h1 style=\"text-align:center\">{{title}}</h1>\r\n  <p style=\"text-align:center\">{{summary}}</p>\r\n  <hr />\r\n  <div>{{content}}</div>\r\n</article>"
     }
   ],
   "themeCss": "",
