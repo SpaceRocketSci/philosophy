@@ -1476,6 +1476,11 @@ h2 { font: 700 28px var(--serif); letter-spacing: -0.8px; margin: 10px 0 8px; }
 .theme-studio-tools { display:flex; align-items:center; justify-content:space-between; gap:10px; margin:0 0 9px; color:var(--muted); font-size:12px; }
 .theme-studio-tools > span { display:flex; align-items:center; gap:7px; }
 .theme-studio-tools > span i { color:var(--accent); }
+.theme-studio-actions { display:flex; align-items:center; gap:8px; }
+.theme-preview-mode { display:flex; gap:3px; padding:3px; border:1px solid var(--line); border-radius:8px; background:var(--paper); }
+.theme-preview-mode button { display:flex; align-items:center; gap:5px; padding:6px 9px; border:0; border-radius:6px; background:transparent; color:var(--muted); font:inherit; font-size:11px; cursor:pointer; }
+.theme-preview-mode button.active { background:var(--accent-soft); color:var(--accent); font-weight:700; }
+.theme-editor-modes small { color:var(--muted); font-size:10px; }
 .theme-docs { flex:0 0 auto; margin:0 0 10px; border:1px solid var(--line); border-radius:10px; background:var(--paper-elevated); overflow:hidden; }
 .theme-docs-tabs { display:flex; gap:4px; padding:7px; overflow-x:auto; border-bottom:1px solid var(--line); }
 .theme-docs-tabs button { flex:0 0 auto; padding:6px 9px; border:0; border-radius:6px; background:transparent; color:var(--muted); font:inherit; font-size:11px; cursor:pointer; }
@@ -1589,7 +1594,7 @@ h2 { font: 700 28px var(--serif); letter-spacing: -0.8px; margin: 10px 0 8px; }
   .conversation-access-row > strong small { flex-basis: 100%; margin-left: 23px; }
   .entity-editor-modal { padding: 12px; }
   .theme-docs-content { grid-template-columns:1fr; }
-  .theme-studio-tools { align-items:flex-start; flex-direction:column; }
+  .theme-studio-tools, .theme-studio-actions { align-items:flex-start; flex-direction:column; }
   .section-manager-card > header, .section-page-row { align-items: stretch; flex-direction: column; }
   .section-manager-card > header .row-actions { justify-content: flex-start; }
   .section-page-row label { justify-content: space-between; }

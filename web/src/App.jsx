@@ -5,7 +5,7 @@ import { deleteApp, initializeApp } from 'firebase/app';
 import { firebaseApp, firebaseAuth } from './firebase.js';
 import { api, day, defaultEditorConfig, initials, roles } from './api.js';
 import PageEditorModal from './components/PageEditorModal.jsx';
-import VsCodeIde from './components/VsCodeIde.jsx';
+import VsCodeIde, { DEFAULT_THEME_PREVIEW_HTML, DEFAULT_THEME_PREVIEW_JS } from './components/VsCodeIde.jsx';
 import StudioEditor from './components/StudioEditor.jsx';
 
 function Field({ label, ...props }) {
@@ -129,6 +129,9 @@ function EntityPanel({ type, title, desc, flash, actor }) {
   const [editorMode, setEditorMode] = useState('visual');
   const [themeDocsOpen, setThemeDocsOpen] = useState(false);
   const [siteFonts, setSiteFonts] = useState(DEFAULT_SITE_FONTS);
+  const [themeEditorMode, setThemeEditorMode] = useState('code');
+  const [themeSources, setThemeSources] = useState({ html: DEFAULT_THEME_PREVIEW_HTML, js: DEFAULT_THEME_PREVIEW_JS });
+  const [previewTheme, setPreviewTheme] = useState('light');
 
   useEffect(() => {
     api(`/${type}`).then(setItems).catch((e) => flash(e.message));
@@ -138,6 +141,11 @@ function EntityPanel({ type, title, desc, flash, actor }) {
     if (type !== 'themes') return;
     api('/fonts').then((fonts) => setSiteFonts({ ...DEFAULT_SITE_FONTS, ...fonts })).catch(() => {});
   }, [type]);
+
+  useEffect(() => {
+    if (type !== 'themes' || !form) return;
+    try { localStorage.setItem(`cms-theme-preview-${editing?.id || 'new'}`, JSON.stringify(themeSources)); } catch {}
+  }, [type, form, editing?.id, themeSources]);
 
   async function save(e) {
     e.preventDefault();
@@ -163,6 +171,10 @@ function EntityPanel({ type, title, desc, flash, actor }) {
   function edit(item) {
     setEditing(item);
     setCode(type === 'themes' ? item.styles || '' : item.markup || DEFAULT_PAGE_TEMPLATE);
+    if (type === 'themes') {
+      try { setThemeSources({ html: DEFAULT_THEME_PREVIEW_HTML, js: DEFAULT_THEME_PREVIEW_JS, ...JSON.parse(localStorage.getItem(`cms-theme-preview-${item.id}`) || '{}') }); } catch { setThemeSources({ html: DEFAULT_THEME_PREVIEW_HTML, js: DEFAULT_THEME_PREVIEW_JS }); }
+      setThemeEditorMode('code');
+    }
     setEditorMode('visual');
     setForm(true);
   }
@@ -195,6 +207,7 @@ function EntityPanel({ type, title, desc, flash, actor }) {
             onClick={() => {
               setEditing(null);
               setCode(type === 'templates' ? DEFAULT_PAGE_TEMPLATE : '');
+              if (type === 'themes') { setThemeSources({ html: DEFAULT_THEME_PREVIEW_HTML, js: DEFAULT_THEME_PREVIEW_JS }); setThemeEditorMode('code'); setPreviewTheme('light'); }
               setEditorMode('visual');
               setForm(true);
             }}
@@ -254,12 +267,13 @@ function EntityPanel({ type, title, desc, flash, actor }) {
               </div>
               <div className="field">
                 <label>{type === 'themes' ? 'CSS стилове (VS Code IDE)' : 'HTML структура (VS Code IDE)'}</label>
-                {type === 'themes' && <div className="theme-studio-tools"><span><i className="fa-solid fa-eye" /> Жив преглед на цяла примерна страница</span><button type="button" className="btn btn-light btn-small" onClick={() => setThemeDocsOpen((open) => !open)}><i className="fa-regular fa-circle-question" /> {themeDocsOpen ? 'Скрий документацията' : 'Документация и справочник'}</button></div>}
+                {type === 'themes' && <div className="theme-studio-tools"><span><i className="fa-solid fa-eye" /> Редактируема HTML/CSS/JS страница и WYSIWYG</span><div className="theme-studio-actions"><div className="theme-preview-mode" role="group" aria-label="Режим на прегледа"><button type="button" className={previewTheme === 'light' ? 'active' : ''} onClick={() => setPreviewTheme('light')}><i className="fa-solid fa-sun" /> Светла</button><button type="button" className={previewTheme === 'dark' ? 'active' : ''} onClick={() => setPreviewTheme('dark')}><i className="fa-solid fa-moon" /> Тъмна</button></div><button type="button" className="btn btn-light btn-small" onClick={() => setThemeDocsOpen((open) => !open)}><i className="fa-regular fa-circle-question" /> {themeDocsOpen ? 'Скрий документацията' : 'Документация и справочник'}</button></div></div>}
                 {type === 'themes' && themeDocsOpen && <ThemeDocs onInsert={(snippet) => setCode((current) => `${current}${current.trim() ? '\n\n' : ''}${snippet}`)} />}
                 {type === 'templates' && <p className="sub template-token-help">Шаблонът оформя една страница. Използвай {'{{title}}'}, {'{{summary}}'}, {'{{content}}'}, {'{{siteName}}'} и {'{{logo}}'}. Можеш да го редактираш визуално или с HTML/CSS.</p>}
                 {type === 'templates' && <div className="template-editor-modes"><button type="button" className={`btn btn-small ${editorMode === 'visual' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('visual')}><i className="fa-solid fa-wand-magic-sparkles" /> Визуално</button><button type="button" className={`btn btn-small ${editorMode === 'code' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('code')}><i className="fa-solid fa-code" /> HTML/CSS код</button></div>}
+                {type === 'themes' && <div className="template-editor-modes theme-editor-modes"><button type="button" className={`btn btn-small ${themeEditorMode === 'code' ? 'btn-primary' : 'btn-light'}`} onClick={() => setThemeEditorMode('code')}><i className="fa-solid fa-code" /> Код: CSS / HTML / JS</button><button type="button" className={`btn btn-small ${themeEditorMode === 'visual' ? 'btn-primary' : 'btn-light'}`} onClick={() => setThemeEditorMode('visual')}><i className="fa-solid fa-wand-magic-sparkles" /> WYSIWYG</button><small>HTML и JS настройват локалния preview; CSS се записва в темата.</small></div>}
                 {type === 'templates' && <div className="template-presets"><span>Готови оформления:</span>{TEMPLATE_PRESETS.map((preset) => <button key={preset.name} type="button" className="btn btn-light btn-small" onClick={(event) => { setCode(preset.markup); const form = event.currentTarget.closest('form'); if (form?.elements.name) form.elements.name.value = preset.name; if (form?.elements.description) form.elements.description.value = preset.description; }}><i className="fa-solid fa-wand-magic-sparkles" /> {preset.name}</button>)}</div>}
-                {type === 'templates' && editorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={code || DEFAULT_PAGE_TEMPLATE} onChange={setCode} siteTheme="light" /></div> : <VsCodeIde mode={type === 'themes' ? 'theme' : 'template'} value={code} onChange={setCode} height="calc(100vh - 250px)" fontConfig={siteFonts} />}
+                {type === 'templates' && editorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={code || DEFAULT_PAGE_TEMPLATE} onChange={setCode} siteTheme="light" /></div> : type === 'themes' && themeEditorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={`<style data-cms-style>${code || ''}</style>${themeSources.html || ''}`} onChange={(next) => { const match = next.match(/<style(?:\s+data-cms-style)?[^>]*>([\s\S]*?)<\/style>/i); const html = next.replace(/<style(?:\s+data-cms-style)?[^>]*>[\s\S]*?<\/style>/gi, '').trim(); setCode(match?.[1] || ''); setThemeSources((current) => ({ ...current, html })); }} siteTheme={previewTheme} onSiteThemeChange={setPreviewTheme} fonts={siteFonts.families} /></div> : <VsCodeIde mode={type === 'themes' ? 'theme' : 'template'} value={code} onChange={setCode} height="calc(100vh - 250px)" fontConfig={siteFonts} siteTheme={previewTheme} onSiteThemeChange={setPreviewTheme} themeSources={themeSources} onThemeSourcesChange={setThemeSources} />}
                 <input type="hidden" name={type === 'themes' ? 'styles' : 'markup'} value={code} readOnly />
               </div>
               <div className="modal-actions">
