@@ -22,6 +22,7 @@ function makeEnv() {
     CREATE TABLE teams(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, description TEXT, created_by INTEGER);
     CREATE TABLE team_members(team_id INTEGER, user_id INTEGER);
     CREATE TABLE team_pages(team_id INTEGER, page_id INTEGER, can_view INTEGER, can_edit INTEGER, can_comment INTEGER);
+    CREATE TABLE team_sections(team_id INTEGER, section_id INTEGER, can_view INTEGER DEFAULT 1, can_edit INTEGER DEFAULT 1, can_comment INTEGER DEFAULT 1);
     CREATE TABLE access_overrides(subject_type TEXT, subject_id INTEGER, permissions TEXT, PRIMARY KEY(subject_type,subject_id));
   `);
   const DB = {
@@ -93,6 +94,37 @@ test('section rename requires its own permission', async () => {
     assert.equal(allowed.status, 200);
     assert.equal(sqlite.prepare('SELECT name FROM sections WHERE id=?').get(sectionId).name, 'Логика');
   } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('team section rights grant its members page access and editing', async () => {
+  const { env, sqlite } = makeEnv();
+  const editor = { id: 2, name: 'Editor', email: 'editor@example.test', role: 'editor', active: 1 };
+  sqlite.prepare("INSERT INTO users(id,name,email,role) VALUES(2,'Editor','editor@example.test','editor')").run();
+  const sectionId = Number(sqlite.prepare("INSERT INTO sections(name) VALUES('Етика')").run().lastInsertRowid);
+  const pageId = Number(sqlite.prepare("INSERT INTO pages(title,slug,status,author_id,section_id) VALUES('Essay','essay','draft',1,?)").run(sectionId).lastInsertRowid);
+  sqlite.prepare('INSERT INTO teams(id,name,created_by) VALUES(1,\'Редактори\',1)').run();
+  sqlite.prepare('INSERT INTO team_members(team_id,user_id) VALUES(1,2)').run();
+  sqlite.prepare('INSERT INTO team_sections(team_id,section_id,can_view,can_edit,can_comment) VALUES(1,?,1,1,1)').run(sectionId);
+  try {
+    const listed = await callAs(env, editor, '/pages', 'GET');
+    assert.equal((await listed.json()).some((page) => page.id === pageId), true);
+    const edited = await callAs(env, editor, `/pages/${pageId}`, 'PUT', { title: 'Essay', slug: 'essay', content: 'Updated', status: 'draft', sectionId });
+    assert.equal(edited.status, 200);
+    assert.equal(sqlite.prepare('SELECT content FROM pages WHERE id=?').get(pageId).content, 'Updated');
+    const comment = await callAs(env, editor, `/pages/${pageId}/comments`, 'POST', { body: 'A note' });
+    assert.equal(comment.status, 200);
+  } finally { sqlite.close(); }
+});
+
+test('team settings save section access rules', async () => {
+  const { env, sqlite } = makeEnv();
+  const teamId = Number(sqlite.prepare("INSERT INTO teams(name,created_by) VALUES('Редактори',1)").run().lastInsertRowid);
+  const sectionId = Number(sqlite.prepare("INSERT INTO sections(name) VALUES('Етика')").run().lastInsertRowid);
+  try {
+    const response = await call(env, `/teams/${teamId}`, 'PUT', { name: 'Редактори', memberIds: [], pages: [], sections: [{ sectionId, canView: true, canEdit: false, canComment: true }], permissions: { actions: {} } });
+    assert.equal(response.status, 200);
+    assert.deepEqual(sqlite.prepare('SELECT can_view,can_edit,can_comment FROM team_sections WHERE team_id=? AND section_id=?').get(teamId, sectionId), { can_view: 1, can_edit: 0, can_comment: 1 });
+  } finally { sqlite.close(); }
 });
 
 test('published page section move rolls back when GitHub rejects the publish', async () => {

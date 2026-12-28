@@ -458,13 +458,14 @@ function SectionsPanel({ flash, actor }) {
 }
 
 function TeamsPanel({ flash, actor }) {
-  const [data, setData] = useState({ teams: [], users: [], pages: [] });
+  const [data, setData] = useState({ teams: [], users: [], pages: [], sections: [] });
   const [editing, setEditing] = useState(null);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [memberIds, setMemberIds] = useState([]);
   const [pageAccess, setPageAccess] = useState({});
+  const [sectionAccess, setSectionAccess] = useState({});
   const [teamActions, setTeamActions] = useState({});
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -478,10 +479,14 @@ function TeamsPanel({ flash, actor }) {
     setDescription(team?.description || '');
     setMemberIds((team?.members || []).map((m) => m.id));
     setPageAccess(Object.fromEntries((team?.pages || []).map((p) => [p.id, { canView: !!p.can_view, canEdit: !!p.can_edit, canComment: !!p.can_comment }])));
+    setSectionAccess(Object.fromEntries((team?.sections || []).map((section) => [section.id, { canView: !!section.can_view, canEdit: !!section.can_edit, canComment: !!section.can_comment }])));
     setTeamActions(team?.permissions?.actions || {});
   }
   function setPageFlag(pageId, key, value) {
     setPageAccess((current) => ({ ...current, [pageId]: { canView: true, canEdit: true, canComment: true, ...current[pageId], [key]: value } }));
+  }
+  function setSectionFlag(sectionId, key, value) {
+    setSectionAccess((current) => ({ ...current, [sectionId]: { canView: true, canEdit: true, canComment: true, ...current[sectionId], [key]: value } }));
   }
   async function save(event) {
     event.preventDefault();
@@ -490,7 +495,7 @@ function TeamsPanel({ flash, actor }) {
       setSaving(true);
       let id = editing?.id;
       if (!id) id = (await api('/teams', { method: 'POST', body: { name, description } })).id;
-      await api(`/teams/${id}`, { method: 'PUT', body: { name, description, memberIds, permissions: { actions: teamActions }, pages: Object.entries(pageAccess).filter(([, p]) => p.canView).map(([pageId, p]) => ({ pageId: Number(pageId), ...p })) } });
+      await api(`/teams/${id}`, { method: 'PUT', body: { name, description, memberIds, permissions: { actions: teamActions }, pages: Object.entries(pageAccess).filter(([, p]) => p.canView).map(([pageId, p]) => ({ pageId: Number(pageId), ...p })), sections: Object.entries(sectionAccess).filter(([, access]) => access.canView).map(([sectionId, access]) => ({ sectionId: Number(sectionId), ...access })) } });
       setDialogOpen(false); setEditing(null); await refresh(); flash('Екипът и достъпът са запазени.');
     } catch (e) { flash(e.message); }
     finally { setSaving(false); }
@@ -505,8 +510,8 @@ function TeamsPanel({ flash, actor }) {
       action={<button className="btn btn-primary" onClick={() => open()}>＋ Нов екип</button>} />
     <section className="panel">
       {loading ? <p>Зареждане…</p> : data.teams.length ? data.teams.map((team) => <div className="template-card" key={team.id}>
-        <div><h3>{team.name}</h3><p>{team.description || 'Без описание'} · {team.members.length} редактори · {team.pages.length} страници</p>
-          {team.pages.length > 0 && <small>Достъп: {team.pages.map((p) => p.title).join(', ')}</small>}
+        <div><h3>{team.name}</h3><p>{team.description || 'Без описание'} · {team.members.length} редактори · {team.pages.length} страници · {(team.sections || []).length} секции</p>
+          {(team.pages.length > 0 || team.sections?.length > 0) && <small>Достъп: {[...(team.sections || []).map((section) => section.name), ...team.pages.map((page) => page.title)].join(', ')}</small>}
         </div><div className="row-actions"><button className="btn btn-light btn-small" onClick={() => open(team)}>Настройки</button><button className="btn btn-light btn-small" onClick={() => remove(team)}>Изтрий</button></div>
       </div>) : <Empty title="Няма екипи" text="Създай екип, избери редакторите и посочи страниците, до които имат достъп." />}
     </section>
@@ -516,6 +521,7 @@ function TeamsPanel({ flash, actor }) {
       <Field label="Описание" value={description} onChange={(e) => setDescription(e.target.value)} />
       <div className="field"><label>Редактори</label><div className="team-choice-list">{data.users.filter((u) => u.role === 'editor' || actor.role === 'owner').map((u) => <label key={u.id} className="team-choice"><input type="checkbox" checked={memberIds.includes(u.id)} onChange={(e) => setMemberIds((ids) => e.target.checked ? [...ids, u.id] : ids.filter((id) => id !== u.id))} /><span>{u.name}<small>{u.email} · {roles[u.role]}</small></span></label>)}</div></div>
       <div className="field"><label>Страници и права</label><div className="team-page-list">{data.pages.map((page) => { const flags = pageAccess[page.id] || {}; return <div className="team-page-row" key={page.id}><strong>{page.title}</strong><label><input type="checkbox" checked={!!flags.canView} onChange={(e) => setPageFlag(page.id, 'canView', e.target.checked)} /> Преглед</label><label><input type="checkbox" checked={!!flags.canEdit} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canEdit', e.target.checked)} /> Редакция</label><label><input type="checkbox" checked={!!flags.canComment} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canComment', e.target.checked)} /> Коментари</label></div>; })}</div></div>
+      <div className="field"><label>Секции и права за всички страници в тях</label><div className="team-page-list">{data.sections.map((section) => { const flags = sectionAccess[section.id] || {}; return <div className="team-page-row" key={section.id}><strong>{section.name}</strong><label><input type="checkbox" checked={!!flags.canView} onChange={(e) => setSectionFlag(section.id, 'canView', e.target.checked)} /> Преглед</label><label><input type="checkbox" checked={!!flags.canEdit} disabled={!flags.canView} onChange={(e) => setSectionFlag(section.id, 'canEdit', e.target.checked)} /> Редакция</label><label><input type="checkbox" checked={!!flags.canComment} disabled={!flags.canView} onChange={(e) => setSectionFlag(section.id, 'canComment', e.target.checked)} /> Коментари</label></div>; })}{!data.sections.length && <p className="section-no-pages">Първо създай секция в „Секции“.</p>}</div></div>
       <div className="field"><label>Права за екипа</label><div className="rights-grid">{[['pages.create','Създаване на страници'],['pages.delete','Изтриване на страници'],['pages.rename','Преименуване на страници'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Общ чат'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['themes.view','Теми'],['templates.view','Шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['templates.delete','Изтриване на шаблони'],['settings.view','Настройки'],['users.view','Потребители'],['teams.view','Екипи'],['sections.view','Преглед на секции'],['sections.create','Създаване на секции'],['sections.edit','Редакция на секции'],['sections.rename','Преименуване на секции'],['sections.delete','Изтриване на секции'],['sections.move-pages','Преместване на страници между секции']].map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={teamActions[key] !== false} onChange={(e) => setTeamActions((v) => ({ ...v, [key]: e.target.checked }))} />{label}</label>)}</div></div>
       <div className="modal-actions"><button type="button" className="btn btn-light" disabled={saving} onClick={() => { setDialogOpen(false); setEditing(null); }}>Отказ</button><button className="btn btn-primary" disabled={saving}>{saving ? 'Запазване…' : 'Запази екипа'}</button></div>
     </form></section></div>}
