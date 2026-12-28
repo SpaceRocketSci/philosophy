@@ -507,6 +507,14 @@ h2 { font: 700 28px var(--serif); letter-spacing: -0.8px; margin: 10px 0 8px; }
   padding: 4px 8px;
 }
 .studio-zoom-bar button:hover { background: var(--ed-panel); }
+.studio-right-align { margin: 14px 0 4px; padding-top: 12px; border-top: 1px solid var(--ed-line); }
+.studio-right-align h4 { margin: 0 0 9px; color: var(--ed-muted); font-size: 11px; font-weight: 600; }
+.studio-right-align-buttons { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 5px; }
+.studio-right-align-buttons button { min-width: 0; min-height: 48px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; padding: 5px 2px; border: 1px solid var(--ed-line); border-radius: 7px; background: var(--ed-panel); color: var(--ed-ink); cursor: pointer; }
+.studio-right-align-buttons button:hover:not(:disabled) { border-color: var(--green); color: var(--green); }
+.studio-right-align-buttons button:disabled { opacity: .4; cursor: default; }
+.studio-right-align-buttons button i { font-size: 13px; }
+.studio-right-align-buttons button span { overflow: hidden; max-width: 100%; color: var(--ed-muted); font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
 
 .studio-floating-zoom {
   position: absolute;

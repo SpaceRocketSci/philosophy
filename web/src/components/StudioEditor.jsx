@@ -654,6 +654,16 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
     setElementBackground(colorToHex(color));
   }
 
+  function getSelectedCanvasComponents() {
+    const ed = editorRef.current;
+    const multiSelection = ed?.getSelectedAll?.() || [];
+    return (multiSelection.length ? multiSelection : [ed?.getSelected()].filter(Boolean)).filter((component) => component && !component.is('wrapper'));
+  }
+
+  function applyTextAlignment(align) {
+    getSelectedCanvasComponents().forEach((component) => component.addStyle({ 'text-align': align }));
+  }
+
   function handleComponentClipboardShortcut(event) {
     const editable = event.target?.isContentEditable || event.target?.closest?.('input,textarea,select,[contenteditable="true"]');
     if (event.ctrlKey && event.altKey && event.key.toLowerCase() === 'v') {
@@ -759,7 +769,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
     return () => window.removeEventListener('keydown', onKeyDown, true);
   }, [navTool]);
 
-  const hasSelectedCanvasElement = (editorRef.current?.getSelectedAll?.() || [editorRef.current?.getSelected()].filter(Boolean)).some((component) => component && !component.is('wrapper'));
+  const hasSelectedCanvasElement = getSelectedCanvasComponents().length > 0;
 
   return (
     <div className="studio-shell" onClick={() => { if (ctxMenu) setCtxMenu(null); if (clipboardHistoryOpen) setClipboardHistoryOpen(false); }}>
@@ -1069,6 +1079,17 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
                   <div className="studio-gjs-selectors" />
                   <div className="studio-gjs-traits" />
                   <div className="studio-gjs-styles" />
+                  <section className="studio-right-align">
+                    <h4>Подравняване на текста</h4>
+                    <div className="studio-right-align-buttons" role="group" aria-label="Подравняване на текста">
+                      {[
+                        ['left', 'Наляво'],
+                        ['center', 'Центрирано'],
+                        ['right', 'Надясно'],
+                        ['justify', 'Двустранно'],
+                      ].map(([align, label]) => <button key={align} type="button" title={`Подравни ${label.toLowerCase()}`} aria-label={`Подравни ${label.toLowerCase()}`} disabled={!hasSelectedCanvasElement} onClick={() => applyTextAlignment(align)}><i className={`fa-solid fa-align-${align}`} /><span>{label}</span></button>)}
+                    </div>
+                  </section>
                 </div>
                 <div className={rightTab === 'page' ? 'studio-page-settings' : 'studio-hidden'}>
                   {sidebarContent}
@@ -1120,7 +1141,12 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
           <button type="button" disabled={!hasSelectedCanvasElement} onClick={() => applyElementBackground('transparent')}><i className="fa-solid fa-eraser" /><span>Премахни фона на елемента</span></button>
           <div className="studio-context-align" aria-label="Подравняване на съдържанието">
             <span>Подравняване</span>
-            {['left', 'center', 'right', 'justify'].map((align) => <button key={align} type="button" title={`Подравни ${align}`} disabled={!hasSelectedCanvasElement} onClick={() => (editorRef.current?.getSelectedAll?.() || [editorRef.current?.getSelected()].filter(Boolean)).forEach((component) => component?.addStyle({ 'text-align': align }))}><i className={`fa-solid fa-align-${align}`} /></button>)}
+            {[
+              ['left', 'Наляво'],
+              ['center', 'Центрирано'],
+              ['right', 'Надясно'],
+              ['justify', 'Двустранно'],
+            ].map(([align, label]) => <button key={align} type="button" title={`Подравни ${label.toLowerCase()}`} aria-label={`Подравни ${label.toLowerCase()}`} disabled={!hasSelectedCanvasElement} onClick={() => applyTextAlignment(align)}><i className={`fa-solid fa-align-${align}`} /></button>)}
           </div>
           <button type="button" onClick={() => { toggleOutlines(); setCtxMenu(null); }}><i className="fa-solid fa-vector-square" /><span>{showOutlines ? 'Скрий контурите' : 'Покажи контурите'}</span></button>
           {canChangeSiteBackground && <>
