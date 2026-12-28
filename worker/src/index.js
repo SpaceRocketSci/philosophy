@@ -213,13 +213,16 @@ export async function handle(request, env, actorOverride = null) {
     return reply(user.role==='owner'?pages:await Promise.all(pages.map(async page=>await canViewPage(page)?page:null)).then(list=>list.filter(Boolean)));
   }
   const draftMatch=path.match(/^\/drafts\/([a-zA-Z0-9_-]{1,120})$/);
-  if(draftMatch){const key=draftMatch[1];if(request.method==='GET'){const draft=await first(env,'SELECT payload,updated_at FROM page_drafts WHERE user_id=? AND draft_key=?',user.id,key);return draft?reply({draft:JSON.parse(draft.payload),updated_at:draft.updated_at}):reply({error:'Черновата не е намерена.'},404)}if(request.method==='PUT'){const body=await request.json(),pageId=body.pageId?Number(body.pageId):null,payload={title:text(body.title,200),slug:text(body.slug,120),summary:text(body.summary,500),content:text(body.content,100000),template:text(body.template,100)||'Default',status:body.status==='published'?'published':'draft'};if(!payload.title)return reply({error:'Черновата трябва да има заглавие.'},400);if(pageId){const page=await first(env,'SELECT * FROM pages WHERE id=?',pageId);if(!page||!await canEditPage(page))return reply({error:'Нямаш достъп до тази страница.'},403)}await run(env,'INSERT INTO page_drafts(user_id,draft_key,page_id,payload) VALUES(?,?,?,?) ON CONFLICT(user_id,draft_key) DO UPDATE SET page_id=excluded.page_id,payload=excluded.payload,updated_at=CURRENT_TIMESTAMP',user.id,key,pageId,JSON.stringify(payload));return reply({ok:true})}if(request.method==='DELETE'){await run(env,'DELETE FROM page_drafts WHERE user_id=? AND draft_key=?',user.id,key);return reply({ok:true})}}
+  if(draftMatch){const key=draftMatch[1];if(request.method==='GET'){const draft=await first(env,'SELECT payload,updated_at FROM page_drafts WHERE user_id=? AND draft_key=?',user.id,key);return draft?reply({draft:JSON.parse(draft.payload),updated_at:draft.updated_at}):reply({error:'Черновата не е намерена.'},404)}if(request.method==='PUT'){const body=await request.json(),pageId=body.pageId?Number(body.pageId):null,sectionId=body.sectionId==null||body.sectionId===''?null:Number(body.sectionId),payload={title:text(body.title,200),slug:text(body.slug,120),summary:text(body.summary,500),content:text(body.content,100000),template:text(body.template,100)||'Default',sectionId,status:body.status==='published'?'published':'draft'};if(!payload.title)return reply({error:'Черновата трябва да има заглавие.'},400);if(sectionId!==null&&!await first(env,'SELECT id FROM sections WHERE id=?',sectionId))return reply({error:'Секцията не е намерена.'},404);if(pageId){const page=await first(env,'SELECT * FROM pages WHERE id=?',pageId);if(!page||!await canEditPage(page))return reply({error:'Нямаш достъп до тази страница.'},403)}await run(env,'INSERT INTO page_drafts(user_id,draft_key,page_id,payload) VALUES(?,?,?,?) ON CONFLICT(user_id,draft_key) DO UPDATE SET page_id=excluded.page_id,payload=excluded.payload,updated_at=CURRENT_TIMESTAMP',user.id,key,pageId,JSON.stringify(payload));return reply({ok:true})}if(request.method==='DELETE'){await run(env,'DELETE FROM page_drafts WHERE user_id=? AND draft_key=?',user.id,key);return reply({ok:true})}}
   if(path==='/pages'&&request.method==='POST'){
     if(!requireRole('owner','admin','editor'))return reply({error:'Нямаш права.'},403);
     const body=await request.json(),title=text(body.title,200);if(!title)return reply({error:'Заглавието е задължително.'},400);
     let slug=slugify(body.slug||title),base=slug,n=2;while(await first(env,'SELECT id FROM pages WHERE slug=?',slug))slug=`${base}-${n++}`;
     const status=body.status==='published'&&user.role!=='editor'?'published':'draft';
-    const result=await run(env,'INSERT INTO pages(title,slug,summary,content,status,template,author_id) VALUES(?,?,?,?,?,?,?)',title,slug,text(body.summary,500),text(body.content,100000),status,text(body.template,100)||'Default',user.id);
+    const sectionId=body.sectionId==null||body.sectionId===''?null:Number(body.sectionId);
+    if(sectionId!==null&&(!Number.isInteger(sectionId)||!await first(env,'SELECT id FROM sections WHERE id=?',sectionId)))return reply({error:'Секцията не е намерена.'},404);
+    if(sectionId!==null&&(!requireRole('owner','admin')||!await permitted('sections.move-pages')))return reply({error:'Нямаш право да поставяш страницата в тази секция.'},403);
+    const result=await run(env,'INSERT INTO pages(title,slug,summary,content,status,template,author_id,section_id) VALUES(?,?,?,?,?,?,?,?)',title,slug,text(body.summary,500),text(body.content,100000),status,text(body.template,100)||'Default',user.id,sectionId);
     const page=await first(env,'SELECT * FROM pages WHERE id=?',result.meta.last_row_id);if(status==='published')try{await publishWithRollback(env,async()=>{},async()=>run(env,'DELETE FROM pages WHERE id=?',page.id))}catch(error){return reply({error:`Страницата не е създадена, защото публикуването не мина: ${error.message}`},502)}return reply(page);
   }
   const pageMatch=path.match(/^\/pages\/(\d+)$/);
@@ -232,9 +235,12 @@ export async function handle(request, env, actorOverride = null) {
       const body=await request.json(),title=text(body.title,200)||page.title,slug=slugify(body.slug||title),duplicate=await first(env,'SELECT id FROM pages WHERE slug=? AND id<>?',slug,id);
       if(duplicate)return reply({error:'Този адрес вече е зает.'},409);
       if((title!==page.title||slug!==page.slug)&&!await permitted('pages.rename'))return reply({error:'Нямаш право да преименуваш страници.'},403);
+      const sectionId=body.sectionId===undefined?page.section_id:(body.sectionId===null||body.sectionId===''?null:Number(body.sectionId));
+      if(sectionId!==null&&(!Number.isInteger(sectionId)||!await first(env,'SELECT id FROM sections WHERE id=?',sectionId)))return reply({error:'Секцията не е намерена.'},404);
+      if(sectionId!==page.section_id&&(!requireRole('owner','admin')||!await permitted('sections.move-pages')))return reply({error:'Нямаш право да местиш страници между секции.'},403);
       const status=user.role==='editor'?'draft':(body.status==='published'?'published':'draft');
-      const update=()=>run(env,'UPDATE pages SET title=?,slug=?,summary=?,content=?,status=?,template=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',title,slug,text(body.summary,500),text(body.content,100000),status,text(body.template,100)||'Default',id);
-      if(status==='published'||page.status==='published')try{await publishWithRollback(env,update,()=>run(env,'UPDATE pages SET title=?,slug=?,summary=?,content=?,status=?,template=?,updated_at=? WHERE id=?',page.title,page.slug,page.summary,page.content,page.status,page.template,page.updated_at,id))}catch(error){return reply({error:`Промените не са запазени, защото публикуването не мина: ${error.message}`},502)}else await update();
+      const update=()=>run(env,'UPDATE pages SET title=?,slug=?,summary=?,content=?,status=?,template=?,section_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',title,slug,text(body.summary,500),text(body.content,100000),status,text(body.template,100)||'Default',sectionId,id);
+      if(status==='published'||page.status==='published')try{await publishWithRollback(env,update,()=>run(env,'UPDATE pages SET title=?,slug=?,summary=?,content=?,status=?,template=?,section_id=?,updated_at=? WHERE id=?',page.title,page.slug,page.summary,page.content,page.status,page.template,page.section_id,page.updated_at,id))}catch(error){return reply({error:`Промените не са запазени, защото публикуването не мина: ${error.message}`},502)}else await update();
       return reply(await first(env,'SELECT * FROM pages WHERE id=?',id));
     }
     if(request.method==='DELETE'){
@@ -274,7 +280,7 @@ export async function handle(request, env, actorOverride = null) {
   }
   const sectionMatch=path.match(/^\/sections\/(\d+)$/);
   if(sectionMatch){
-    if(!requireRole('owner','admin'))return reply({error:'Само собственик или администратор може да управлява секциите.'},403);
+    if(request.method!=='PUT'&&!requireRole('owner','admin'))return reply({error:'Само собственик или администратор може да управлява секциите.'},403);
     const id=Number(sectionMatch[1]),section=await first(env,'SELECT * FROM sections WHERE id=?',id);if(!section)return reply({error:'Секцията не е намерена.'},404);
     if(request.method==='PUT'){
       const body=await request.json(),name=text(body.name,100);if(!name)return reply({error:'Името на секцията е задължително.'},400);
@@ -286,7 +292,6 @@ export async function handle(request, env, actorOverride = null) {
       return reply({ok:true});
     }
     if(request.method==='DELETE'){
-      if(!requireRole('owner','admin'))return reply({error:'Само собственик или администратор може да изтрива секции.'},403);
       const pages=await rows(env,'SELECT id,section_id,updated_at FROM pages WHERE section_id=?',id);
       try{await publishWithRollback(env,async()=>{await run(env,'UPDATE pages SET section_id=NULL WHERE section_id=?',id);await run(env,'DELETE FROM sections WHERE id=?',id)},async()=>{await run(env,'INSERT INTO sections(id,name,description,sort_order,created_at) VALUES(?,?,?,?,?)',section.id,section.name,section.description,section.sort_order,section.created_at);for(const page of pages)await run(env,'UPDATE pages SET section_id=?,updated_at=? WHERE id=?',page.section_id,page.updated_at,page.id)})}catch(error){return reply({error:`Секцията не е изтрита, защото публикуването не мина: ${error.message}`},502)}
       return reply({ok:true});

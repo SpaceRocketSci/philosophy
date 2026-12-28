@@ -6,6 +6,7 @@ import { firebaseApp, firebaseAuth } from './firebase.js';
 import { api, day, defaultEditorConfig, initials, roles } from './api.js';
 import PageEditorModal from './components/PageEditorModal.jsx';
 import VsCodeIde from './components/VsCodeIde.jsx';
+import StudioEditor from './components/StudioEditor.jsx';
 
 function Field({ label, ...props }) {
   return (
@@ -85,11 +86,14 @@ function PageRows({ pages, open, comments, remove, isAdmin }) {
   );
 }
 
+const DEFAULT_PAGE_TEMPLATE = `<article class="page-layout"><header class="page-layout-header"><p class="page-layout-site">{{siteName}}</p>{{logo}}<h1>{{title}}</h1><p class="page-layout-summary">{{summary}}</p></header><main class="page-layout-content">{{content}}</main></article>`;
+
 function EntityPanel({ type, title, desc, flash, actor }) {
   const [items, setItems] = useState([]);
   const [form, setForm] = useState(false);
   const [code, setCode] = useState('');
   const [editing, setEditing] = useState(null);
+  const [editorMode, setEditorMode] = useState('visual');
 
   useEffect(() => {
     api(`/${type}`).then(setItems).catch((e) => flash(e.message));
@@ -118,7 +122,8 @@ function EntityPanel({ type, title, desc, flash, actor }) {
 
   function edit(item) {
     setEditing(item);
-    setCode(type === 'themes' ? item.styles || '' : item.markup || '');
+    setCode(type === 'themes' ? item.styles || '' : item.markup || DEFAULT_PAGE_TEMPLATE);
+    setEditorMode('visual');
     setForm(true);
   }
 
@@ -149,7 +154,8 @@ function EntityPanel({ type, title, desc, flash, actor }) {
             className="btn btn-primary"
             onClick={() => {
               setEditing(null);
-              setCode('');
+              setCode(type === 'templates' ? DEFAULT_PAGE_TEMPLATE : '');
+              setEditorMode('visual');
               setForm(true);
             }}
           >
@@ -169,7 +175,7 @@ function EntityPanel({ type, title, desc, flash, actor }) {
               </div>
               <div className="row-actions">
                 <button className="btn btn-light btn-small" onClick={() => edit(x)}>
-                  Отвори в VS Code IDE
+                  {type === 'themes' ? 'Редактирай CSS' : 'Редактирай оформление'}
                 </button>
                 {type === 'templates' && <button className="btn btn-light btn-small" onClick={() => duplicate(x)}>Дублирай</button>}
                 {type === 'templates' && ['owner','admin'].includes(actor?.role) && <button className="btn btn-light btn-small" onClick={() => remove(x)}>Изтрий</button>}
@@ -208,13 +214,9 @@ function EntityPanel({ type, title, desc, flash, actor }) {
               </div>
               <div className="field">
                 <label>{type === 'themes' ? 'CSS стилове (VS Code IDE)' : 'HTML структура (VS Code IDE)'}</label>
-                {type === 'templates' && <p className="sub template-token-help">В шаблона използвай {'{{title}}'}, {'{{summary}}'}, {'{{content}}'}, {'{{siteName}}'} и {'{{logo}}'}. Логото идва от „Структура на сайта“.</p>}
-                <VsCodeIde
-                  mode={type === 'themes' ? 'theme' : 'template'}
-                  value={code}
-                  onChange={setCode}
-                  height="440px"
-                />
+                {type === 'templates' && <p className="sub template-token-help">Шаблонът оформя една страница. Използвай {'{{title}}'}, {'{{summary}}'}, {'{{content}}'}, {'{{siteName}}'} и {'{{logo}}'}. Можеш да го редактираш визуално или с HTML/CSS.</p>}
+                {type === 'templates' && <div className="template-editor-modes"><button type="button" className={`btn btn-small ${editorMode === 'visual' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('visual')}><i className="fa-solid fa-wand-magic-sparkles" /> Визуално</button><button type="button" className={`btn btn-small ${editorMode === 'code' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('code')}><i className="fa-solid fa-code" /> HTML/CSS код</button></div>}
+                {type === 'templates' && editorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={code || DEFAULT_PAGE_TEMPLATE} onChange={setCode} siteTheme="light" /></div> : <VsCodeIde mode={type === 'themes' ? 'theme' : 'template'} value={code} onChange={setCode} height="440px" />}
                 <input type="hidden" name={type === 'themes' ? 'styles' : 'markup'} value={code} readOnly />
               </div>
               <div className="modal-actions">
@@ -747,7 +749,7 @@ function FontsPanel({ flash }) {
 
 const DEFAULT_SITE_CONFIG = { headerTagline: '', footerText: '', searchEnabled: true, searchPlaceholder: 'Търси в сайта…', themeSwitcher: true, defaultTheme: 'system', siteBackgroundLight: '#faf8f3', siteBackgroundDark: '#121519', logoUrl: '', faviconUrl: '', menu: [] };
 
-function SiteStructurePanel({ flash, pages }) {
+function SiteStructurePanel({ flash, pages, navigate }) {
   const [config, setConfig] = useState(DEFAULT_SITE_CONFIG);
   const [saving, setSaving] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState('');
@@ -802,7 +804,7 @@ function SiteStructurePanel({ flash, pages }) {
   }
 
   return <>
-    <Heading title="Структура на сайта" desc="Header, менюта, търсачка и footer се споделят автоматично от всички публикувани страници." />
+    <Heading title="Сайт билдър" desc="Настрой общия сайт: менюта, лого, favicon, теми и оформление на страниците." action={<div className="site-builder-shortcuts"><button type="button" className="btn btn-light btn-small" onClick={() => document.getElementById('site-builder-menus')?.scrollIntoView({ behavior: 'smooth', block: 'center' })}><i className="fa-solid fa-bars" /> Менюта</button><button type="button" className="btn btn-light btn-small" onClick={() => navigate('themes')}><i className="fa-solid fa-palette" /> Теми</button><button type="button" className="btn btn-light btn-small" onClick={() => navigate('templates')}><i className="fa-solid fa-layer-group" /> Шаблони</button></div>} />
     <form className="panel site-structure-form" onSubmit={save}>
       <section className="structure-section">
         <div className="structure-heading"><i className="fa-solid fa-image" /><div><h3>Лого и favicon</h3><p>Общи визуални ресурси за header-а и всички страници. Качените файлове се използват и в шаблоните.</p></div></div>
@@ -815,7 +817,7 @@ function SiteStructurePanel({ flash, pages }) {
         <div className="structure-heading"><i className="fa-solid fa-heading" /><div><h3>Header</h3><p>Общо подзаглавие до името на сайта.</p></div></div>
         <div className="field"><label>Кратък текст в header</label><input maxLength={120} value={config.headerTagline} onChange={(e) => setConfig({ ...config, headerTagline: e.target.value })} placeholder="Например: Идеи за смисъла на живота" /></div>
       </section>
-      <section className="structure-section">
+      <section className="structure-section" id="site-builder-menus">
         <div className="structure-heading"><i className="fa-solid fa-bars" /><div><h3>Навигационно меню</h3><p>Подреждай връзки и създавай dropdown менюта. Менюто се използва на всяка страница.</p></div></div>
         <div className="managed-menu-list">
           {config.menu.map((item, index) => <div className={`managed-menu-item ${item.parentId ? 'child' : ''}`} key={item.id}>
@@ -972,7 +974,7 @@ export default function App() {
   useEffect(() => {
     if (!user) return;
     const actions = user.permissions?.actions || {};
-    const actionByView = { home:'dashboard.view', pages:'pages.view', review:'reviews.view', chat:'chat.view', media:'media.view', fonts:'fonts.view', structure:'site-config.view', themes:'themes.view', templates:'templates.view', users:'users.view', teams:'teams.view', settings:'settings.view' };
+    const actionByView = { home:'dashboard.view', pages:'pages.view', review:'reviews.view', chat:'chat.view', media:'media.view', fonts:'fonts.view', structure:'site-config.view', themes:'themes.view', templates:'templates.view', sections:'sections.view', users:'users.view', teams:'teams.view', settings:'settings.view' };
     if (actions[actionByView[view]] === false) {
       const next = Object.entries(actionByView).find(([, action]) => actions[action] !== false)?.[0] || 'pages';
       setView(next);
@@ -1127,7 +1129,7 @@ export default function App() {
     ['fonts', 'fa-font', 'Шрифтове'],
     ...(isAdmin
       ? [
-          ['structure', 'fa-diagram-project', 'Структура на сайта'],
+    ['structure', 'fa-diagram-project', 'Сайт билдър'],
           ['themes', 'fa-palette', 'Теми'],
           ['templates', 'fa-layer-group', 'Шаблони'],
           ['users', 'fa-users', 'Потребители'],
@@ -1453,12 +1455,12 @@ export default function App() {
 
           {view === 'media' && <MediaPanel flash={flash} />}
           {view === 'fonts' && <FontsPanel flash={flash} />}
-          {view === 'structure' && isAdmin && <SiteStructurePanel flash={flash} pages={pages} />}
+          {view === 'structure' && isAdmin && <SiteStructurePanel flash={flash} pages={pages} navigate={setView} />}
           {view === 'themes' && (
             <EntityPanel
               type="themes"
               title="Теми"
-              desc="Добави и опиши темите на сайта."
+              desc="Тема е общият дизайн на сайта: цветове, шрифтове и CSS стилове."
               actor={user}
               flash={flash}
             />
@@ -1467,7 +1469,7 @@ export default function App() {
             <EntityPanel
               type="templates"
               title="Шаблони"
-              desc="Подготви HTML шаблони и използвай общите logo и favicon настройки от структурата на сайта."
+              desc="Шаблоните са обща библиотека от оформления за отделни страници. Избери шаблон от WYSIWYG редактора или отвори HTML/CSS кода."
               actor={user}
               flash={flash}
             />

@@ -70,8 +70,29 @@ test('owner can create a section and move a page into it', async () => {
     const moved = await call(env, `/pages/${pageId}/section`, 'PATCH', { sectionId: section.id });
     assert.equal(moved.status, 200);
     assert.equal(sqlite.prepare('SELECT section_id FROM pages WHERE id=?').get(pageId).section_id, section.id);
+    const newPageResponse = await call(env, '/pages', 'POST', { title: 'New page', sectionId: section.id });
+    assert.equal(newPageResponse.status, 200);
+    assert.equal((await newPageResponse.json()).section_id, section.id);
     assert.equal((await (await call(env, '/sections', 'GET')).json()).sections[0].name, 'Етика');
   } finally { sqlite.close(); }
+});
+
+test('section rename requires its own permission', async () => {
+  const { env, sqlite } = makeEnv();
+  const editor = { id: 2, name: 'Editor', email: 'editor@example.test', role: 'editor', active: 1 };
+  sqlite.prepare("INSERT INTO users(id,name,email,role) VALUES(2,'Editor','editor@example.test','editor')").run();
+  const sectionId = Number(sqlite.prepare("INSERT INTO sections(name) VALUES('Етика')").run().lastInsertRowid);
+  sqlite.prepare("INSERT INTO access_overrides(subject_type,subject_id,permissions) VALUES('user',2,?)").run(JSON.stringify({ actions: { 'sections.rename': false, 'sections.view': true } }));
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = githubMock().fetch;
+  try {
+    const denied = await callAs(env, editor, `/sections/${sectionId}`, 'PUT', { name: 'Логика', description: '' });
+    assert.equal(denied.status, 403);
+    sqlite.prepare("UPDATE access_overrides SET permissions=? WHERE subject_type='user' AND subject_id=2").run(JSON.stringify({ actions: { 'sections.rename': true, 'sections.view': true } }));
+    const allowed = await callAs(env, editor, `/sections/${sectionId}`, 'PUT', { name: 'Логика', description: '' });
+    assert.equal(allowed.status, 200);
+    assert.equal(sqlite.prepare('SELECT name FROM sections WHERE id=?').get(sectionId).name, 'Логика');
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
 });
 
 test('published page section move rolls back when GitHub rejects the publish', async () => {

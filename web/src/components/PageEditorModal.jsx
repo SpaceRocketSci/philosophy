@@ -22,6 +22,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
     slug: initial.slug ?? item?.slug ?? '',
     summary: initial.summary ?? item?.summary ?? '',
     template: initial.template ?? item?.template ?? 'Default',
+    sectionId: initial.sectionId ?? item?.section_id ?? '',
     status: initial.status ?? item?.status === 'published',
     content: initial.content ?? item?.content ?? '',
   }));
@@ -43,6 +44,9 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
   const [siteBackground, setSiteBackground] = useState({ light: '#faf8f3', dark: '#121519' });
   const [fontConfig, setFontConfig] = useState({ families: ['DM Sans', 'Cormorant Garamond', 'Manrope'], body: 'DM Sans', heading: 'Cormorant Garamond' });
   const [fontsLoaded, setFontsLoaded] = useState(false);
+  const [templates, setTemplates] = useState([]);
+  const [sections, setSections] = useState([]);
+  const canAssignSection = user.role === 'owner' || (user.role === 'admin' && user.permissions?.actions?.['sections.move-pages'] !== false);
 
   const draftRef = useRef(draft);
   const dirtyRef = useRef(Boolean(initial.title && !initial._synced));
@@ -74,6 +78,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
       body: {
         ...snapshot,
         pageId: item?.id || null,
+        sectionId: snapshot.sectionId || null,
         status: snapshot.status ? 'published' : 'draft',
       },
     });
@@ -99,7 +104,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
       .then((result) => {
         if (dirtyRef.current) return;
         const remote = result.draft;
-        const next = { ...remote, status: remote.status === 'published', _synced: true };
+        const next = { ...remote, sectionId: remote.sectionId ?? item?.section_id ?? '', status: remote.status === 'published', _synced: true };
         draftRef.current = next;
         setDraft(next);
         try {
@@ -112,6 +117,11 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
 
   useEffect(() => {
     api('/fonts').then(setFontConfig).catch(() => {}).finally(() => setFontsLoaded(true));
+  }, []);
+
+  useEffect(() => {
+    api('/templates').then(setTemplates).catch(() => {});
+    if (canAssignSection) api('/sections').then((result) => setSections(result.sections || [])).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -190,6 +200,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
     const body = {
       ...draftRef.current,
       content: draftRef.current.content,
+      sectionId: draftRef.current.sectionId || null,
       status: draftRef.current.status ? 'published' : 'draft',
     };
     try {
@@ -248,8 +259,13 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
         </div>
         <div className="field">
           <label>Шаблон</label>
-          <input placeholder="Default" {...field('template')} />
+          <select {...field('template')}>
+            <option value="Default">Стандартен шаблон</option>
+            {templates.map((template) => <option key={template.id} value={template.name}>{template.name}</option>)}
+            {draft.template && draft.template !== 'Default' && !templates.some((template) => template.name === draft.template) && <option value={draft.template}>{draft.template} (липсващ шаблон)</option>}
+          </select>
         </div>
+        {canAssignSection && <div className="field"><label>Секция</label><select {...field('sectionId')}><option value="">Без секция</option>{sections.map((section) => <option key={section.id} value={section.id}>{section.name}</option>)}</select></div>}
         <div className="field">
           <label>Кратко описание</label>
           <textarea rows={3} placeholder="Кратко резюме за страницата..." {...field('summary')} />

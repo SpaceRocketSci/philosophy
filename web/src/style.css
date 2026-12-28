@@ -1427,6 +1427,10 @@ h2 { font: 700 28px var(--serif); letter-spacing: -0.8px; margin: 10px 0 8px; }
 .section-page-row label { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 11px; }
 .section-page-row select { min-width: 150px; padding: 7px 9px; color: var(--ink); background: var(--paper); border: 1px solid var(--line); border-radius: 7px; }
 .section-no-pages { margin: 0; padding: 14px 0; }
+.site-builder-shortcuts, .template-editor-modes { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.template-editor-modes { margin-bottom: 10px; }
+.template-visual-editor { height: min(64vh, 700px); min-height: 420px; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; }
+.template-visual-editor > .studio-shell { height: 100%; }
 @media (max-width: 680px) {
   .section-manager-card > header, .section-page-row { align-items: stretch; flex-direction: column; }
   .section-manager-card > header .row-actions { justify-content: flex-start; }
