@@ -171,6 +171,7 @@ export async function handle(request, env, actorOverride = null) {
   const permitted=async action=>{
     if(user.role==='owner')return true;
     if(userPermissions.actions?.[action]===false)return false;
+    if(user.role==='admin')return true;
     const memberships=await rows(env,'SELECT team_id FROM team_members WHERE user_id=?',user.id);
     for(const membership of memberships){const policy=await permissionsFor('team',membership.team_id);if(policy.actions?.[action]===false)return false;}
     return true;
@@ -443,7 +444,7 @@ export async function handle(request, env, actorOverride = null) {
     if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);
     if(request.method==='GET'){
       const teams=await rows(env,'SELECT * FROM teams ORDER BY name');
-      for(const team of teams){team.members=await rows(env,'SELECT u.id,u.name,u.email,u.role FROM team_members tm JOIN users u ON u.id=tm.user_id WHERE tm.team_id=? ORDER BY u.name',team.id);team.pages=await rows(env,'SELECT p.id,p.title,p.slug,tp.can_view,tp.can_edit,tp.can_comment FROM team_pages tp JOIN pages p ON p.id=tp.page_id WHERE tp.team_id=? ORDER BY p.title',team.id);team.sections=await rows(env,'SELECT s.id,s.name,ts.can_view,ts.can_edit,ts.can_comment FROM team_sections ts JOIN sections s ON s.id=ts.section_id WHERE ts.team_id=? ORDER BY s.sort_order,s.name',team.id);const override=await first(env,"SELECT permissions FROM access_overrides WHERE subject_type='team' AND subject_id=?",team.id);team.permissions=JSON.parse(override?.permissions||'{}')}
+      for(const team of teams){team.members=await rows(env,'SELECT u.id,u.name,u.email,u.role,u.active FROM team_members tm JOIN users u ON u.id=tm.user_id WHERE tm.team_id=? ORDER BY u.name',team.id);team.pages=await rows(env,'SELECT p.id,p.title,p.slug,tp.can_view,tp.can_edit,tp.can_comment FROM team_pages tp JOIN pages p ON p.id=tp.page_id WHERE tp.team_id=? ORDER BY p.title',team.id);team.sections=await rows(env,'SELECT s.id,s.name,ts.can_view,ts.can_edit,ts.can_comment FROM team_sections ts JOIN sections s ON s.id=ts.section_id WHERE ts.team_id=? ORDER BY s.sort_order,s.name',team.id);const override=await first(env,"SELECT permissions FROM access_overrides WHERE subject_type='team' AND subject_id=?",team.id);team.permissions=JSON.parse(override?.permissions||'{}')}
       return reply({teams,users:await rows(env,'SELECT id,name,email,role,active FROM users WHERE active=1 ORDER BY name'),pages:await rows(env,'SELECT id,title,slug FROM pages ORDER BY title'),sections:await rows(env,'SELECT id,name FROM sections ORDER BY sort_order,name')});
     }
     const body=await request.json(),name=text(body.name,100);if(!name)return reply({error:'Името на екипа е задължително.'},400);
@@ -458,7 +459,7 @@ export async function handle(request, env, actorOverride = null) {
     if(request.method==='PUT'){
       const body=await request.json(),name=text(body.name,100);if(!name)return reply({error:'Името на екипа е задължително.'},400);
       const memberIds=[...new Set((Array.isArray(body.memberIds)?body.memberIds:[]).map(Number).filter(Number.isInteger))],pageEntries=Array.isArray(body.pages)?body.pages:[],sectionEntries=Array.isArray(body.sections)?body.sections:[];
-      for(const memberId of memberIds){const member=await first(env,'SELECT role,active FROM users WHERE id=?',memberId);if(!member||!member.active||(user.role==='admin'&&member.role!=='editor'))return reply({error:'Администраторите могат да добавят активни редактори в екип.'},403)}
+      for(const memberId of memberIds){const member=await first(env,'SELECT role,active FROM users WHERE id=?',memberId);if(!member||member.role!=='editor'||!member.active)return reply({error:'Екипите могат да съдържат само активни редактори.'},403)}
       await run(env,'UPDATE teams SET name=?,description=? WHERE id=?',name,text(body.description,500),id);
       await run(env,'DELETE FROM team_members WHERE team_id=?',id);for(const memberId of memberIds)await run(env,'INSERT INTO team_members(team_id,user_id) VALUES(?,?)',id,memberId);
       await run(env,'DELETE FROM team_pages WHERE team_id=?',id);for(const entry of pageEntries){const pageId=Number(entry.pageId);if(!Number.isInteger(pageId)||!await first(env,'SELECT id FROM pages WHERE id=?',pageId))continue;await run(env,'INSERT INTO team_pages(team_id,page_id,can_view,can_edit,can_comment) VALUES(?,?,?,?,?)',id,pageId,entry.canView===false?0:1,entry.canEdit===false?0:1,entry.canComment===false?0:1)}
