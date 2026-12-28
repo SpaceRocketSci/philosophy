@@ -41,10 +41,21 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({
 }[c]));
 
 function renderSiteMenu(menu, pages, currentPage) {
-  if (!menu?.length) return pages.map(page => {
-    const active = currentPage?.slug === page.slug;
-    return `<a href="#${encodeURIComponent(page.slug)}"${active ? ' aria-current="page"' : ''}>${esc(page.title)}</a>`;
-  }).join('');
+  if (!menu?.length) {
+    const groups = new Map();
+    for (const page of pages) {
+      const key = page.sectionName || '';
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(page);
+    }
+    return [...groups.entries()].map(([sectionName, sectionPages]) => {
+      const links = sectionPages.map(page => {
+        const active = currentPage?.slug === page.slug;
+        return `<a href="#${encodeURIComponent(page.slug)}"${active ? ' aria-current="page"' : ''}>${esc(page.title)}</a>`;
+      }).join('');
+      return sectionName ? `<details class="site-nav-dropdown"><summary>${esc(sectionName)}</summary><div class="site-nav-dropdown-menu">${links}</div></details>` : links;
+    }).join('');
+  }
   const publishedSlugs = new Set(pages.map(page => page.slug));
   const items = menu.filter(item => item.kind === 'group' || /^https:\/\//i.test(item.href) || (item.href || '').startsWith('#') && publishedSlugs.has(item.href.slice(1)));
   return items.filter(item => !item.parentId).map(item => {

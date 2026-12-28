@@ -113,13 +113,14 @@ async function githubFailure(response, action) {
 }
 
 async function publish(env) {
-  const pages = await rows(env, "SELECT title,slug,summary,content,template FROM pages WHERE status='published' ORDER BY id");
+  const pages = await rows(env, "SELECT p.title,p.slug,p.summary,p.content,p.template,p.section_id sectionId,s.name sectionName FROM pages p LEFT JOIN sections s ON s.id=p.section_id WHERE p.status='published' ORDER BY COALESCE(s.sort_order,999999),p.id");
+  const sections = await rows(env, 'SELECT id,name,description,sort_order sortOrder FROM sections ORDER BY sort_order,name');
   const templates = await rows(env, 'SELECT name,markup FROM templates ORDER BY id');
   const theme = await first(env, 'SELECT styles FROM themes WHERE active=1');
   const settings = await rows(env, 'SELECT key,value FROM settings');
   const values = Object.fromEntries(settings.map(item => [item.key,item.value]));
   const parseSetting = (key, fallback) => { try { return JSON.parse(values[key] || 'null') ?? fallback } catch { return fallback } };
-  const snapshot = { pages:pages.map(page=>({...page,content:sanitizePageContent(page.content)})), templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:safeCss(theme?.styles||''), site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''}, siteConfig:{headerTagline:'',footerText:values.siteDescription||'Място за текстове и идеи.',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',siteBackgroundLight:'#faf8f3',siteBackgroundDark:'#121519',menu:[],...parseSetting('siteConfig',{})}, fonts:parseSetting('siteFonts',{families:['DM Sans','Cormorant Garamond','Manrope'],body:'DM Sans',heading:'Cormorant Garamond'}) };
+  const snapshot = { pages:pages.map(page=>({...page,content:sanitizePageContent(page.content)})), sections, templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:safeCss(theme?.styles||''), site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''}, siteConfig:{headerTagline:'',footerText:values.siteDescription||'Място за текстове и идеи.',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',siteBackgroundLight:'#faf8f3',siteBackgroundDark:'#121519',menu:[],...parseSetting('siteConfig',{})}, fonts:parseSetting('siteFonts',{families:['DM Sans','Cormorant Garamond','Manrope'],body:'DM Sans',heading:'Cormorant Garamond'}) };
   const serialized = JSON.stringify(snapshot, null, 2);
   if (new TextEncoder().encode(serialized).length > 900000) throw new Error('Съдържанието за публикуване надхвърля лимита на GitHub файла.');
   const path = 'web/public/content.json', branch = env.GITHUB_BRANCH || 'main';
@@ -153,7 +154,7 @@ export async function handle(request, env, actorOverride = null) {
   if (path === '/healthz' && request.method === 'GET') return reply({ok:true});
   if (path === '/public' || path.startsWith('/public/')) {
     const slug=decodeURIComponent(path.split('/')[2]||'');
-    const page=await first(env,"SELECT title,slug,summary,content,template FROM pages WHERE slug=? AND status='published'",text(slug,120));
+    const page=await first(env,"SELECT p.title,p.slug,p.summary,p.content,p.template,p.section_id sectionId,s.name sectionName FROM pages p LEFT JOIN sections s ON s.id=p.section_id WHERE p.slug=? AND p.status='published'",text(slug,120));
     return page?reply(page):reply({error:'Страницата не е намерена.'},404);
   }
   const user=actorOverride||await identity(request,env);
@@ -178,6 +179,7 @@ export async function handle(request, env, actorOverride = null) {
     if(path==='/overview')return 'dashboard.view';
     if(path==='/pages')return request.method==='GET'?'pages.view':request.method==='POST'?'pages.create':null;
     if(/^\/pages\/\d+$/.test(path))return request.method==='GET'?'pages.view':request.method==='PUT'?'pages.edit':request.method==='DELETE'?'pages.delete':null;
+    if(/^\/pages\/\d+\/section$/.test(path))return 'sections.move-pages';
     if(/^\/pages\/\d+\/comments$/.test(path))return request.method==='GET'?'comments.view':request.method==='POST'?'comments.create':null;
     if(/^\/pages\/\d+\/review$/.test(path))return 'reviews.submit';
     if(path==='/reviews')return 'reviews.view';if(/^\/reviews\/\d+$/.test(path))return 'reviews.decide';
@@ -192,6 +194,7 @@ export async function handle(request, env, actorOverride = null) {
     if(/^\/users\/\d+\/permissions$/.test(path))return 'users.permissions';
     if(/^\/users\/\d+$/.test(path))return request.method==='DELETE'?'users.delete':'users.edit';
     if(path==='/teams')return request.method==='GET'?'teams.view':'teams.create';if(/^\/teams\/\d+$/.test(path))return request.method==='DELETE'?'teams.delete':'teams.edit';
+    if(path==='/sections')return request.method==='GET'?'sections.view':'sections.create';if(/^\/sections\/\d+$/.test(path))return request.method==='DELETE'?'sections.delete':null;
     return null;
   };
   const requestedAction=actionFor();if(requestedAction&&!await permitted(requestedAction))return reply({error:'Това действие е изключено в индивидуалните права на профила или екипа.'},403);
@@ -206,7 +209,7 @@ export async function handle(request, env, actorOverride = null) {
     return reply({...counts,users:(await first(env,'SELECT COUNT(*) n FROM users WHERE active=1'))?.n||0,recent});
   }
   if(path==='/pages'&&request.method==='GET'){
-    const pages=await rows(env,`SELECT DISTINCT p.*,u.name author,(SELECT r.status FROM review_requests r WHERE r.page_id=p.id ORDER BY r.id DESC LIMIT 1) review_status,(SELECT r.note FROM review_requests r WHERE r.page_id=p.id ORDER BY r.id DESC LIMIT 1) review_note FROM pages p LEFT JOIN users u ON p.author_id=u.id LEFT JOIN team_pages tp ON tp.page_id=p.id LEFT JOIN team_members tm ON tm.team_id=tp.team_id WHERE ?='owner' OR ?='admin' OR p.author_id=? OR (tm.user_id=? AND tp.can_view=1) ORDER BY p.updated_at DESC`,user.role,user.role,user.id,user.id);
+    const pages=await rows(env,`SELECT DISTINCT p.*,s.name section_name,u.name author,(SELECT r.status FROM review_requests r WHERE r.page_id=p.id ORDER BY r.id DESC LIMIT 1) review_status,(SELECT r.note FROM review_requests r WHERE r.page_id=p.id ORDER BY r.id DESC LIMIT 1) review_note FROM pages p LEFT JOIN sections s ON s.id=p.section_id LEFT JOIN users u ON p.author_id=u.id LEFT JOIN team_pages tp ON tp.page_id=p.id LEFT JOIN team_members tm ON tm.team_id=tp.team_id WHERE ?='owner' OR ?='admin' OR p.author_id=? OR (tm.user_id=? AND tp.can_view=1) ORDER BY COALESCE(s.sort_order,999999),p.updated_at DESC`,user.role,user.role,user.id,user.id);
     return reply(user.role==='owner'?pages:await Promise.all(pages.map(async page=>await canViewPage(page)?page:null)).then(list=>list.filter(Boolean)));
   }
   const draftMatch=path.match(/^\/drafts\/([a-zA-Z0-9_-]{1,120})$/);
@@ -228,6 +231,7 @@ export async function handle(request, env, actorOverride = null) {
       if(!await canEditPage(page))return reply({error:'Нямаш право да редактираш тази страница.'},403);
       const body=await request.json(),title=text(body.title,200)||page.title,slug=slugify(body.slug||title),duplicate=await first(env,'SELECT id FROM pages WHERE slug=? AND id<>?',slug,id);
       if(duplicate)return reply({error:'Този адрес вече е зает.'},409);
+      if((title!==page.title||slug!==page.slug)&&!await permitted('pages.rename'))return reply({error:'Нямаш право да преименуваш страници.'},403);
       const status=user.role==='editor'?'draft':(body.status==='published'?'published':'draft');
       const update=()=>run(env,'UPDATE pages SET title=?,slug=?,summary=?,content=?,status=?,template=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',title,slug,text(body.summary,500),text(body.content,100000),status,text(body.template,100)||'Default',id);
       if(status==='published'||page.status==='published')try{await publishWithRollback(env,update,()=>run(env,'UPDATE pages SET title=?,slug=?,summary=?,content=?,status=?,template=?,updated_at=? WHERE id=?',page.title,page.slug,page.summary,page.content,page.status,page.template,page.updated_at,id))}catch(error){return reply({error:`Промените не са запазени, защото публикуването не мина: ${error.message}`},502)}else await update();
@@ -241,6 +245,50 @@ export async function handle(request, env, actorOverride = null) {
         catch(error) { await run(env,"UPDATE pages SET status='published' WHERE id=?",id);return reply({error:`Страницата не е изтрита, защото публикуването не мина: ${error.message}`},502); }
       }
       await run(env,'DELETE FROM pages WHERE id=?',id);
+      return reply({ok:true});
+    }
+  }
+  const sectionPageMatch=path.match(/^\/pages\/(\d+)\/section$/);
+  if(sectionPageMatch&&request.method==='PATCH'){
+    if(!requireRole('owner','admin'))return reply({error:'Само собственик или администратор може да мести страници между секции.'},403);
+    const pageId=Number(sectionPageMatch[1]),page=await first(env,'SELECT * FROM pages WHERE id=?',pageId);if(!page)return reply({error:'Страницата не е намерена.'},404);
+    const body=await request.json(),sectionId=body.sectionId===null||body.sectionId===''?null:Number(body.sectionId);
+    if(sectionId!==null&&(!Number.isInteger(sectionId)||!await first(env,'SELECT id FROM sections WHERE id=?',sectionId)))return reply({error:'Секцията не е намерена.'},404);
+    const move=()=>run(env,'UPDATE pages SET section_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=?',sectionId,pageId);
+    if(page.status==='published')try{await publishWithRollback(env,move,()=>run(env,'UPDATE pages SET section_id=?,updated_at=? WHERE id=?',page.section_id,page.updated_at,pageId))}catch(error){return reply({error:`Страницата не е преместена, защото публикуването не мина: ${error.message}`},502)}else await move();
+    return reply({ok:true,sectionId});
+  }
+  if(path==='/sections'&&(request.method==='GET'||request.method==='POST')){
+    if(request.method==='GET'){
+      const allPages=await rows(env,'SELECT p.id,p.title,p.slug,p.status,p.section_id,p.author_id FROM pages p ORDER BY p.title');
+      const pages=await Promise.all(allPages.map(async page=>await canViewPage(page)?page:null));
+      const visiblePages=pages.filter(Boolean),visibleSectionIds=new Set(visiblePages.map(page=>page.section_id).filter(Boolean));
+      const allSections=await rows(env,'SELECT s.*,COUNT(p.id) page_count FROM sections s LEFT JOIN pages p ON p.section_id=s.id GROUP BY s.id ORDER BY s.sort_order,s.name');
+      const sections=(user.role==='owner'||user.role==='admin')&&!userPermissions.restrictPages?allSections:allSections.filter(section=>visibleSectionIds.has(section.id)).map(section=>({...section,page_count:visiblePages.filter(page=>page.section_id===section.id).length}));
+      return reply({sections,pages:visiblePages});
+    }
+    if(!requireRole('owner','admin'))return reply({error:'Само собственик или администратор може да създава секции.'},403);
+    const body=await request.json(),name=text(body.name,100);if(!name)return reply({error:'Името на секцията е задължително.'},400);
+    const result=await run(env,'INSERT INTO sections(name,description,sort_order) VALUES(?,?,COALESCE((SELECT MAX(sort_order)+1 FROM sections),0))',name,text(body.description,500));
+    return reply(await first(env,'SELECT * FROM sections WHERE id=?',result.meta.last_row_id));
+  }
+  const sectionMatch=path.match(/^\/sections\/(\d+)$/);
+  if(sectionMatch){
+    if(!requireRole('owner','admin'))return reply({error:'Само собственик или администратор може да управлява секциите.'},403);
+    const id=Number(sectionMatch[1]),section=await first(env,'SELECT * FROM sections WHERE id=?',id);if(!section)return reply({error:'Секцията не е намерена.'},404);
+    if(request.method==='PUT'){
+      const body=await request.json(),name=text(body.name,100);if(!name)return reply({error:'Името на секцията е задължително.'},400);
+      if(name!==section.name&&!await permitted('sections.rename'))return reply({error:'Нямаш право да преименуваш секции.'},403);
+      const description=body.description===undefined?section.description:text(body.description,500);
+      if(description!==section.description&&(user.role==='editor'||!await permitted('sections.edit')))return reply({error:'Нямаш право да променяш описанието на секциите.'},403);
+      const update=()=>run(env,'UPDATE sections SET name=?,description=? WHERE id=?',name,description,id);
+      try{await publishWithRollback(env,update,()=>run(env,'UPDATE sections SET name=?,description=? WHERE id=?',section.name,section.description,id))}catch(error){return reply({error:`Секцията не е запазена, защото публикуването не мина: ${error.message}`},502)}
+      return reply({ok:true});
+    }
+    if(request.method==='DELETE'){
+      if(!requireRole('owner','admin'))return reply({error:'Само собственик или администратор може да изтрива секции.'},403);
+      const pages=await rows(env,'SELECT id,section_id,updated_at FROM pages WHERE section_id=?',id);
+      try{await publishWithRollback(env,async()=>{await run(env,'UPDATE pages SET section_id=NULL WHERE section_id=?',id);await run(env,'DELETE FROM sections WHERE id=?',id)},async()=>{await run(env,'INSERT INTO sections(id,name,description,sort_order,created_at) VALUES(?,?,?,?,?)',section.id,section.name,section.description,section.sort_order,section.created_at);for(const page of pages)await run(env,'UPDATE pages SET section_id=?,updated_at=? WHERE id=?',page.section_id,page.updated_at,page.id)})}catch(error){return reply({error:`Секцията не е изтрита, защото публикуването не мина: ${error.message}`},502)}
       return reply({ok:true});
     }
   }

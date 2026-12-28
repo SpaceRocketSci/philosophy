@@ -9,7 +9,8 @@ function makeEnv() {
   const sqlite = new Database(':memory:');
   sqlite.exec(`
     CREATE TABLE users(id INTEGER PRIMARY KEY, firebase_uid TEXT, name TEXT, email TEXT, role TEXT, active INTEGER DEFAULT 1, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
-    CREATE TABLE pages(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, summary TEXT DEFAULT '', content TEXT DEFAULT '', status TEXT DEFAULT 'draft', template TEXT DEFAULT 'Default', updated_at TEXT DEFAULT CURRENT_TIMESTAMP, author_id INTEGER);
+    CREATE TABLE sections(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT DEFAULT '', sort_order INTEGER DEFAULT 0, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
+    CREATE TABLE pages(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL, slug TEXT NOT NULL UNIQUE, summary TEXT DEFAULT '', content TEXT DEFAULT '', status TEXT DEFAULT 'draft', template TEXT DEFAULT 'Default', updated_at TEXT DEFAULT CURRENT_TIMESTAMP, author_id INTEGER, section_id INTEGER REFERENCES sections(id) ON DELETE SET NULL);
     CREATE TABLE templates(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT DEFAULT '', markup TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE themes(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT DEFAULT '', description TEXT DEFAULT '', active INTEGER DEFAULT 0, styles TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -54,6 +55,50 @@ function githubMock({ denied = false } = {}) {
 async function call(env, path, method, body) {
   return handle(new Request(`https://cms.test/api${path}`, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) }), env, owner);
 }
+
+async function callAs(env, actor, path, method, body) {
+  return handle(new Request(`https://cms.test/api${path}`, { method, ...(body ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {}) }), env, actor);
+}
+
+test('owner can create a section and move a page into it', async () => {
+  const { env, sqlite } = makeEnv();
+  const pageId = Number(sqlite.prepare("INSERT INTO pages(title,slug,status,author_id) VALUES('Essay','essay','draft',1)").run().lastInsertRowid);
+  try {
+    const created = await call(env, '/sections', 'POST', { name: 'Етика', description: 'Текстове за морала.' });
+    assert.equal(created.status, 200);
+    const section = await created.json();
+    const moved = await call(env, `/pages/${pageId}/section`, 'PATCH', { sectionId: section.id });
+    assert.equal(moved.status, 200);
+    assert.equal(sqlite.prepare('SELECT section_id FROM pages WHERE id=?').get(pageId).section_id, section.id);
+    assert.equal((await (await call(env, '/sections', 'GET')).json()).sections[0].name, 'Етика');
+  } finally { sqlite.close(); }
+});
+
+test('published page section move rolls back when GitHub rejects the publish', async () => {
+  const { env, sqlite } = makeEnv();
+  const sectionId = Number(sqlite.prepare("INSERT INTO sections(name) VALUES('Етика')").run().lastInsertRowid);
+  const pageId = Number(sqlite.prepare("INSERT INTO pages(title,slug,status,author_id) VALUES('Essay','essay','published',1)").run().lastInsertRowid);
+  const previousFetch = globalThis.fetch;
+  globalThis.fetch = githubMock({ denied: true }).fetch;
+  try {
+    const response = await call(env, `/pages/${pageId}/section`, 'PATCH', { sectionId });
+    assert.equal(response.status, 502);
+    assert.equal(sqlite.prepare('SELECT section_id FROM pages WHERE id=?').get(pageId).section_id, null);
+  } finally { globalThis.fetch = previousFetch; sqlite.close(); }
+});
+
+test('page rename permission is enforced separately from page editing', async () => {
+  const { env, sqlite } = makeEnv();
+  const editor = { id: 2, name: 'Editor', email: 'editor@example.test', role: 'editor', active: 1 };
+  sqlite.prepare("INSERT INTO users(id,name,email,role) VALUES(2,'Editor','editor@example.test','editor')").run();
+  const pageId = Number(sqlite.prepare("INSERT INTO pages(title,slug,status,author_id) VALUES('Old','old','draft',2)").run().lastInsertRowid);
+  sqlite.prepare("INSERT INTO access_overrides(subject_type,subject_id,permissions) VALUES('user',2,?)").run(JSON.stringify({ actions: { 'pages.rename': false } }));
+  try {
+    const response = await callAs(env, editor, `/pages/${pageId}`, 'PUT', { title: 'New', slug: 'new', status: 'draft' });
+    assert.equal(response.status, 403);
+    assert.equal(sqlite.prepare('SELECT title,slug FROM pages WHERE id=?').get(pageId).title, 'Old');
+  } finally { sqlite.close(); }
+});
 
 test('a published page stays in D1 when GitHub rejects the publish during delete', async () => {
   const { env, sqlite } = makeEnv();

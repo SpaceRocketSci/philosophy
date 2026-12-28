@@ -55,7 +55,7 @@ function PageRows({ pages, open, comments, remove, isAdmin }) {
           <div className="page-info">
             <strong>{p.title}</strong>
             <small>
-              /{p.slug} · {p.author || '—'} · {day(p.updated_at)}
+              /{p.slug}{p.section_name ? ` · ${p.section_name}` : ''} · {p.author || '—'} · {day(p.updated_at)}
               {p.review_note ? ` · ${p.review_note}` : ''}
             </small>
           </div>
@@ -244,7 +244,7 @@ function UsersPanel({ flash, actor }) {
   const [rightsUser, setRightsUser] = useState(null);
   const [rightValues, setRightValues] = useState({ actions: {}, restrictPages: false, visiblePageIds: [] });
   const [availablePages, setAvailablePages] = useState([]);
-  const rightsList = [['dashboard.view','Табло'],['pages.view','Виждане на страници'],['pages.create','Създаване на страници'],['pages.edit','Редакция на страници'],['pages.delete','Изтриване на страници'],['comments.view','Преглед на коментари'],['comments.create','Добавяне на коментари'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Преглед на чата'],['chat.send','Изпращане в чата'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['media.delete','Изтриване на файлове'],['fonts.view','Преглед на шрифтове'],['fonts.edit','Промяна на шрифтове'],['site-config.view','Преглед на структурата'],['site-config.edit','Промяна на структурата'],['themes.view','Преглед на теми'],['themes.create','Създаване на теми'],['themes.edit','Редакция на теми'],['themes.delete','Изтриване на теми'],['templates.view','Преглед на шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['settings.view','Преглед на настройки'],['settings.edit','Промяна на настройки'],['users.view','Преглед на потребители'],['users.create','Създаване на потребители'],['users.edit','Управление на потребители'],['users.delete','Изтриване на потребители'],['users.permissions','Управление на права'],['teams.view','Преглед на екипи'],['teams.create','Създаване на екипи'],['teams.edit','Редакция на екипи'],['teams.delete','Изтриване на екипи']];
+  const rightsList = [['dashboard.view','Табло'],['pages.view','Виждане на страници'],['pages.create','Създаване на страници'],['pages.edit','Редакция на страници'],['pages.rename','Преименуване на страници'],['pages.delete','Изтриване на страници'],['comments.view','Преглед на коментари'],['comments.create','Добавяне на коментари'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Преглед на чата'],['chat.send','Изпращане в чата'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['media.delete','Изтриване на файлове'],['fonts.view','Преглед на шрифтове'],['fonts.edit','Промяна на шрифтове'],['site-config.view','Преглед на структурата'],['site-config.edit','Промяна на структурата'],['themes.view','Преглед на теми'],['themes.create','Създаване на теми'],['themes.edit','Редакция на теми'],['themes.delete','Изтриване на теми'],['templates.view','Преглед на шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['settings.view','Преглед на настройки'],['settings.edit','Промяна на настройки'],['users.view','Преглед на потребители'],['users.create','Създаване на потребители'],['users.edit','Управление на потребители'],['users.delete','Изтриване на потребители'],['users.permissions','Управление на права'],['teams.view','Преглед на екипи'],['teams.create','Създаване на екипи'],['teams.edit','Редакция на екипи'],['teams.delete','Изтриване на екипи'],['sections.view','Преглед на секции'],['sections.create','Създаване на секции'],['sections.edit','Редакция на секции'],['sections.rename','Преименуване на секции'],['sections.delete','Изтриване на секции'],['sections.move-pages','Преместване на страници между секции']];
 
   useEffect(() => {
     api('/users').then(setUsers).catch((e) => flash(e.message));
@@ -374,6 +374,87 @@ function UsersPanel({ flash, actor }) {
   );
 }
 
+function SectionsPanel({ flash, actor }) {
+  const [data, setData] = useState({ sections: [], pages: [] });
+  const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState(null);
+  const [dialogOpen, setDialogOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [movingPage, setMovingPage] = useState(null);
+  const isOwner = actor.role === 'owner';
+  const canCreate = isOwner || (actor.role === 'admin' && actor.permissions?.actions?.['sections.create'] !== false);
+  const canDelete = isOwner || (actor.role === 'admin' && actor.permissions?.actions?.['sections.delete'] !== false);
+  const canMove = isOwner || (actor.role === 'admin' && actor.permissions?.actions?.['sections.move-pages'] !== false);
+  const canRename = isOwner || actor.permissions?.actions?.['sections.rename'] !== false;
+  const canEditDescription = isOwner || (actor.role === 'admin' && actor.permissions?.actions?.['sections.edit'] !== false);
+  const refresh = () => api('/sections').then(setData).catch((error) => flash(error.message)).finally(() => setLoading(false));
+  useEffect(() => { refresh(); }, []);
+
+  function open(section = null) {
+    setEditing(section);
+    setName(section?.name || '');
+    setDescription(section?.description || '');
+    setDialogOpen(true);
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    if (saving) return;
+    try {
+      setSaving(true);
+      await api(editing ? `/sections/${editing.id}` : '/sections', { method: editing ? 'PUT' : 'POST', body: { name, description } });
+      setDialogOpen(false);
+      setEditing(null);
+      await refresh();
+      flash(editing ? 'Секцията е запазена.' : 'Секцията е създадена.');
+    } catch (error) { flash(error.message); }
+    finally { setSaving(false); }
+  }
+
+  async function movePage(page, value) {
+    const sectionId = value ? Number(value) : null;
+    try {
+      setMovingPage(page.id);
+      await api(`/pages/${page.id}/section`, { method: 'PATCH', body: { sectionId } });
+      await refresh();
+      flash(`„${page.title}“ е преместена.`);
+    } catch (error) { flash(error.message); }
+    finally { setMovingPage(null); }
+  }
+
+  async function remove(section) {
+    if (!confirm(`Да изтрия ли секцията „${section.name}“? Страниците ще останат и ще се преместят в „Без секция“.`)) return;
+    try { await api(`/sections/${section.id}`, { method: 'DELETE' }); await refresh(); flash('Секцията е изтрита.'); }
+    catch (error) { flash(error.message); }
+  }
+
+  const sectionCard = (section, sectionId) => {
+    const sectionPages = data.pages.filter((page) => (page.section_id || null) === sectionId);
+    return <article className="section-manager-card" key={section?.id || 'unassigned'}>
+      <header><div><h3>{section?.name || 'Без секция'}</h3><p>{section?.description || (section ? 'Описание не е добавено.' : 'Страници, които още не са подредени в секция.')}</p></div>
+        {section && <div className="row-actions">{canRename && <button className="btn btn-light btn-small" onClick={() => open(section)}>Преименувай / редактирай</button>}{canDelete && <button className="btn btn-light btn-small" onClick={() => remove(section)}>Изтрий</button>}</div>}
+      </header>
+      <div className="section-page-list">{sectionPages.length ? sectionPages.map((page) => <div className="section-page-row" key={page.id}>
+        <span><strong>{page.title}</strong><small>/{page.slug} · {page.status === 'published' ? 'Публикувана' : 'Чернова'}</small></span>
+        {canMove && <label>Секция<select aria-label={`Секция за ${page.title}`} value={page.section_id || ''} disabled={movingPage === page.id} onChange={(event) => movePage(page, event.target.value)}><option value="">Без секция</option>{data.sections.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>}
+      </div>) : <p className="section-no-pages">Няма страници в тази секция.</p>}</div>
+    </article>;
+  };
+
+  return <>
+    <Heading title="Секции" desc="Подреждай страниците в секции. Собственикът и администраторът могат да местят страници между тях." action={canCreate && <button className="btn btn-primary" onClick={() => open()}>＋ Нова секция</button>} />
+    {loading ? <section className="panel"><p>Зареждане…</p></section> : <div className="section-manager-list">{data.sections.map((section) => sectionCard(section, section.id))}{sectionCard(null, null)}</div>}
+    {dialogOpen && <div className="modal-backdrop"><section className="modal"><form onSubmit={save}>
+      <h2>{editing ? 'Настройки на секцията' : 'Нова секция'}</h2>
+      <Field label="Име" value={name} onChange={(event) => setName(event.target.value)} required maxLength={100} />
+      {canEditDescription && <Field label="Описание" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={500} />}
+      <div className="modal-actions"><button type="button" className="btn btn-light" disabled={saving} onClick={() => setDialogOpen(false)}>Отказ</button><button className="btn btn-primary" disabled={saving}>{saving ? 'Запазване…' : 'Запази секцията'}</button></div>
+    </form></section></div>}
+  </>;
+}
+
 function TeamsPanel({ flash, actor }) {
   const [data, setData] = useState({ teams: [], users: [], pages: [] });
   const [editing, setEditing] = useState(null);
@@ -433,7 +514,7 @@ function TeamsPanel({ flash, actor }) {
       <Field label="Описание" value={description} onChange={(e) => setDescription(e.target.value)} />
       <div className="field"><label>Редактори</label><div className="team-choice-list">{data.users.filter((u) => u.role === 'editor' || actor.role === 'owner').map((u) => <label key={u.id} className="team-choice"><input type="checkbox" checked={memberIds.includes(u.id)} onChange={(e) => setMemberIds((ids) => e.target.checked ? [...ids, u.id] : ids.filter((id) => id !== u.id))} /><span>{u.name}<small>{u.email} · {roles[u.role]}</small></span></label>)}</div></div>
       <div className="field"><label>Страници и права</label><div className="team-page-list">{data.pages.map((page) => { const flags = pageAccess[page.id] || {}; return <div className="team-page-row" key={page.id}><strong>{page.title}</strong><label><input type="checkbox" checked={!!flags.canView} onChange={(e) => setPageFlag(page.id, 'canView', e.target.checked)} /> Преглед</label><label><input type="checkbox" checked={!!flags.canEdit} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canEdit', e.target.checked)} /> Редакция</label><label><input type="checkbox" checked={!!flags.canComment} disabled={!flags.canView} onChange={(e) => setPageFlag(page.id, 'canComment', e.target.checked)} /> Коментари</label></div>; })}</div></div>
-      <div className="field"><label>Права за екипа</label><div className="rights-grid">{[['pages.create','Създаване на страници'],['pages.delete','Изтриване на страници'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Общ чат'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['themes.view','Теми'],['templates.view','Шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['templates.delete','Изтриване на шаблони'],['settings.view','Настройки'],['users.view','Потребители'],['teams.view','Екипи']].map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={teamActions[key] !== false} onChange={(e) => setTeamActions((v) => ({ ...v, [key]: e.target.checked }))} />{label}</label>)}</div></div>
+      <div className="field"><label>Права за екипа</label><div className="rights-grid">{[['pages.create','Създаване на страници'],['pages.delete','Изтриване на страници'],['pages.rename','Преименуване на страници'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Общ чат'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['themes.view','Теми'],['templates.view','Шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['templates.delete','Изтриване на шаблони'],['settings.view','Настройки'],['users.view','Потребители'],['teams.view','Екипи'],['sections.view','Преглед на секции'],['sections.create','Създаване на секции'],['sections.edit','Редакция на секции'],['sections.rename','Преименуване на секции'],['sections.delete','Изтриване на секции'],['sections.move-pages','Преместване на страници между секции']].map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={teamActions[key] !== false} onChange={(e) => setTeamActions((v) => ({ ...v, [key]: e.target.checked }))} />{label}</label>)}</div></div>
       <div className="modal-actions"><button type="button" className="btn btn-light" disabled={saving} onClick={() => { setDialogOpen(false); setEditing(null); }}>Отказ</button><button className="btn btn-primary" disabled={saving}>{saving ? 'Запазване…' : 'Запази екипа'}</button></div>
     </form></section></div>}
   </>;
@@ -1054,8 +1135,10 @@ export default function App() {
           ['settings', 'fa-gear', 'Настройки'],
         ]
       : []),
-  ].filter(([id]) => {
-    const action = { home:'dashboard.view', pages:'pages.view', review:'reviews.view', chat:'chat.view', media:'media.view', fonts:'fonts.view', structure:'site-config.view', themes:'themes.view', templates:'templates.view', users:'users.view', teams:'teams.view', settings:'settings.view' }[id];
+  ];
+  if (user.permissions?.actions?.['sections.view'] !== false) nav.push(['sections', 'fa-folder-tree', 'Секции']);
+  const visibleNav = nav.filter(([id]) => {
+    const action = { home:'dashboard.view', pages:'pages.view', review:'reviews.view', chat:'chat.view', media:'media.view', fonts:'fonts.view', structure:'site-config.view', themes:'themes.view', templates:'templates.view', sections:'sections.view', users:'users.view', teams:'teams.view', settings:'settings.view' }[id];
     return user.permissions?.actions?.[action] !== false;
   });
 
@@ -1110,7 +1193,7 @@ export default function App() {
         </div>
         <div className="nav-label">Работно пространство</div>
         <nav className="nav">
-          {nav.map(([id, icon, label]) => (
+          {visibleNav.map(([id, icon, label]) => (
             <button key={id} onClick={() => setView(id)} className={view === id ? 'active' : ''}>
               <span className="nav-icon">
                 <i className={`fa-solid ${icon}`} />
@@ -1139,7 +1222,7 @@ export default function App() {
       <main className="main">
         <header className="topbar">
           <div className="crumb">
-            Работно пространство / <strong>{nav.find((x) => x[0] === view)?.[2]}</strong>
+            Работно пространство / <strong>{visibleNav.find((x) => x[0] === view)?.[2]}</strong>
           </div>
           <div className="top-actions">
             <button
@@ -1389,6 +1472,7 @@ export default function App() {
               flash={flash}
             />
           )}
+          {view === 'sections' && <SectionsPanel flash={flash} actor={user} />}
           {view === 'users' && <UsersPanel flash={flash} actor={user} />}
           {view === 'teams' && <TeamsPanel flash={flash} actor={user} />}
           {view === 'settings' && (
