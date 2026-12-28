@@ -245,7 +245,10 @@ function EntityPanel({ type, title, desc, flash, actor }) {
 function UsersPanel({ flash, actor }) {
   const [users, setUsers] = useState([]);
   const [form, setForm] = useState(false);
+  const [editingUser, setEditingUser] = useState(null);
+  const [editingName, setEditingName] = useState('');
   const [rightsUser, setRightsUser] = useState(null);
+  const [rightsRole, setRightsRole] = useState('editor');
   const [rightValues, setRightValues] = useState({ actions: {}, restrictPages: false, visiblePageIds: [] });
   const [availablePages, setAvailablePages] = useState([]);
   const rightsList = [['dashboard.view','Табло'],['pages.view','Виждане на страници'],['pages.create','Създаване на страници'],['pages.edit','Редакция на страници'],['pages.rename','Преименуване на страници'],['pages.delete','Изтриване на страници'],['comments.view','Преглед на коментари'],['comments.create','Добавяне на коментари'],['reviews.view','Заявки за одобрение'],['reviews.submit','Изпращане за одобрение'],['reviews.decide','Одобряване и публикуване'],['chat.view','Преглед на чата'],['chat.send','Изпращане в чата'],['chat.create','Създаване на канали/форум'],['media.view','Медийна библиотека'],['media.upload','Качване на файлове'],['media.delete','Изтриване на файлове'],['fonts.view','Преглед на шрифтове'],['fonts.edit','Промяна на шрифтове'],['site-config.view','Преглед на структурата'],['site-config.edit','Промяна на структурата'],['themes.view','Преглед на теми'],['themes.create','Създаване на теми'],['themes.edit','Редакция на теми'],['themes.delete','Изтриване на теми'],['templates.view','Преглед на шаблони'],['templates.create','Създаване на шаблони'],['templates.edit','Редакция на шаблони'],['settings.view','Преглед на настройки'],['settings.edit','Промяна на настройки'],['users.view','Преглед на потребители'],['users.create','Създаване на потребители'],['users.edit','Управление на потребители'],['users.delete','Изтриване на потребители'],['users.permissions','Управление на права'],['teams.view','Преглед на екипи'],['teams.create','Създаване на екипи'],['teams.edit','Редакция на екипи'],['teams.delete','Изтриване на екипи'],['sections.view','Преглед на секции'],['sections.create','Създаване на секции'],['sections.edit','Редакция на секции'],['sections.rename','Преименуване на секции'],['sections.delete','Изтриване на секции'],['sections.move-pages','Преместване на страници между секции']];
@@ -290,6 +293,18 @@ function UsersPanel({ flash, actor }) {
     }
   }
 
+  async function saveUserName(event) {
+    event.preventDefault();
+    const name = editingName.trim();
+    if (!editingUser || !name) return;
+    try {
+      await api(`/users/${editingUser.id}`, { method: 'PUT', body: { name } });
+      setUsers(await api('/users'));
+      setEditingUser(null);
+      flash('Името на потребителя е променено.');
+    } catch (error) { flash(error.message); }
+  }
+
   async function resetPassword(u) {
     try { await sendPasswordResetEmail(firebaseAuth, u.email); flash(`Изпратихме линк за смяна на паролата до ${u.email}.`); }
     catch (err) { flash(`Профилът в CMS е запазен, но имейлът не беше изпратен: ${err.message}`); }
@@ -298,12 +313,13 @@ function UsersPanel({ flash, actor }) {
     try {
       const [result, pages] = await Promise.all([api(`/users/${u.id}/permissions`), api('/pages')]);
       setRightValues({ actions: result.permissions.actions || {}, restrictPages: !!result.permissions.restrictPages, visiblePageIds: result.permissions.visiblePageIds || [] });
+      setRightsRole(result.role || u.role);
       setAvailablePages(pages); setRightsUser(u);
     } catch (err) { flash(err.message); }
   }
   async function saveRights(e) {
     e.preventDefault();
-    try { await api(`/users/${rightsUser.id}/permissions`, { method: 'PUT', body: rightValues }); setRightsUser(null); flash('Правата са запазени.'); }
+    try { await api(`/users/${rightsUser.id}/permissions`, { method: 'PUT', body: { ...rightValues, role: rightsRole } }); setUsers(await api('/users')); setRightsUser(null); flash('Ролята и правата са запазени.'); }
     catch (err) { flash(err.message); }
   }
   async function removeUser(u) {
@@ -333,7 +349,8 @@ function UsersPanel({ flash, actor }) {
               </p>
             </div>
             {u.role !== 'owner' && (actor.role === 'owner' || u.role === 'editor') && <div className="row-actions">
-              <button className="btn btn-light btn-small" onClick={() => manageRights(u)}>Права</button>
+              <button className="btn btn-light btn-small" onClick={() => { setEditingUser(u); setEditingName(u.name); }}><i className="fa-solid fa-pen" /> Име</button>
+              <button className="btn btn-light btn-small" onClick={() => manageRights(u)}>Роля и права</button>
               <button className="btn btn-light btn-small" onClick={() => resetPassword(u)}>Смени парола</button>
               <button className="btn btn-light btn-small" onClick={() => toggle(u)}>{u.active ? 'Деактивирай' : 'Активирай'}</button>
               <button className="btn btn-light btn-small" onClick={() => removeUser(u)}>Изтрий</button>
@@ -341,6 +358,7 @@ function UsersPanel({ flash, actor }) {
           </div>
         ))}
       </section>
+      {editingUser && <div className="modal-backdrop"><section className="modal"><form onSubmit={saveUserName}><h2>Промени име</h2><p className="sub">Промяната важи за „{editingUser.email}“ в CMS.</p><Field label="Име" value={editingName} onChange={(event) => setEditingName(event.target.value)} required maxLength={100} /><div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => setEditingUser(null)}>Отказ</button><button className="btn btn-primary">Запази</button></div></form></section></div>}
       {form && (
         <div className="modal-backdrop">
           <section className="modal">
@@ -367,7 +385,7 @@ function UsersPanel({ flash, actor }) {
         </div>
       )}
       {rightsUser && <div className="modal-backdrop"><section className="modal code-modal"><form onSubmit={saveRights}>
-        <h2>Права: {rightsUser.name}</h2><p className="sub">Изключените действия се блокират и от API. Ролята собственик не се ограничава.</p>
+        <h2>Профил: {rightsUser.name}</h2><div className="field"><label>Роля</label><select value={rightsRole} onChange={(event) => setRightsRole(event.target.value)}><option value="editor">Редактор</option>{actor.role === 'owner' && <option value="admin">Администратор</option>}</select></div><p className="sub">Ролята задава основния профил, а отметките по-долу настройват индивидуалните права на този потребител.</p>
         <div className="rights-grid">{rightsList.map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={rightValues.actions[key] !== false} onChange={(e) => setRightValues((v) => ({ ...v, actions: { ...v.actions, [key]: e.target.checked } }))} />{label}</label>)}</div>
         <label className="team-choice"><input type="checkbox" checked={rightValues.actions['templates.delete'] !== false} onChange={(e) => setRightValues((v) => ({ ...v, actions: { ...v.actions, 'templates.delete': e.target.checked } }))} />Изтриване на шаблони</label>
         <div className="field"><label className="team-choice"><input type="checkbox" checked={rightValues.restrictPages} onChange={(e) => setRightValues((v) => ({ ...v, restrictPages: e.target.checked }))} />Ограничи до избрани страници</label></div>

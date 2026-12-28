@@ -22,6 +22,7 @@ function makeEnv() {
     CREATE TABLE forum_threads(id INTEGER PRIMARY KEY AUTOINCREMENT, conversation_id INTEGER, created_by INTEGER, title TEXT, body TEXT DEFAULT '', created_at TEXT DEFAULT CURRENT_TIMESTAMP, updated_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, body TEXT, conversation_id INTEGER, thread_id INTEGER, attachments TEXT DEFAULT '[]', created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE page_drafts(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, draft_key TEXT, page_id INTEGER, payload TEXT);
+    CREATE TABLE page_versions(id INTEGER PRIMARY KEY AUTOINCREMENT, page_id INTEGER, user_id INTEGER, draft_key TEXT DEFAULT '', page_title TEXT DEFAULT '', source TEXT DEFAULT 'draft', snapshot TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE media(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, path TEXT, url TEXT, size INTEGER, created_at TEXT DEFAULT CURRENT_TIMESTAMP);
     CREATE TABLE teams(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, description TEXT, created_by INTEGER);
     CREATE TABLE team_members(team_id INTEGER, user_id INTEGER);
