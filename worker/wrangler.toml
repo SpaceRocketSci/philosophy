@@ -16,3 +16,11 @@ binding = "DB"
 database_name = "philosophy-cms"
 database_id = "d56fe74c-46ff-49ed-9b25-86a573d38e0c"
 migrations_dir = "migrations"
+
+[[durable_objects.bindings]]
+name = "PAGE_COLLABORATION"
+class_name = "PageCollaborationRoom"
+
+[[migrations]]
+tag = "collaboration-v1"
+new_sqlite_classes = ["PageCollaborationRoom"]

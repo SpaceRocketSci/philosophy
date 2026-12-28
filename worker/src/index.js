@@ -1,5 +1,7 @@
 import { createRemoteJWKSet, importPKCS8, jwtVerify, SignJWT } from 'jose';
 import sanitizeHtml from 'sanitize-html';
+import { PageCollaborationRoom } from './collaboration.js';
+export { PageCollaborationRoom };
 
 const jwks = createRemoteJWKSet(new URL('https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com'));
 const text = (value, limit = 10000) => String(value ?? '').trim().slice(0, limit);
@@ -180,6 +182,7 @@ export async function handle(request, env, actorOverride = null) {
     if(path==='/overview')return 'dashboard.view';
     if(path==='/pages')return request.method==='GET'?'pages.view':request.method==='POST'?'pages.create':null;
     if(/^\/pages\/\d+$/.test(path))return request.method==='GET'?'pages.view':request.method==='PUT'?'pages.edit':request.method==='DELETE'?'pages.delete':null;
+    if(/^\/collaboration-check\/\d+$/.test(path))return 'pages.edit';
     if(path==='/page-versions')return request.method==='GET'?'pages.view':'pages.edit';
     if(/^\/pages\/\d+\/section$/.test(path))return 'sections.move-pages';
     if(/^\/pages\/\d+\/comments$/.test(path))return request.method==='GET'?'comments.view':request.method==='POST'?'comments.create':null;
@@ -206,6 +209,7 @@ export async function handle(request, env, actorOverride = null) {
   const teamSectionAccess=async sectionId=>sectionId?first(env,`SELECT ts.can_view,ts.can_edit,ts.can_comment FROM team_sections ts JOIN team_members tm ON tm.team_id=ts.team_id WHERE ts.section_id=? AND tm.user_id=? AND ts.can_view=1 LIMIT 1`,sectionId,user.id):null;
   const canViewPage=async page=>{if(user.role==='owner')return true;if(userPermissions.restrictPages&&!(userPermissions.visiblePageIds||[]).includes(page.id))return false;if(user.role==='admin'||page.author_id===user.id)return true;return Boolean(await teamPageAccess(page.id)||await teamSectionAccess(page.section_id))};
   const canEditPage=async page=>{if(user.role==='owner')return true;if(userPermissions.restrictPages&&!(userPermissions.visiblePageIds||[]).includes(page.id))return false;if(userPermissions.actions?.['pages.edit']===false)return false;if(user.role==='admin'||page.author_id===user.id)return true;const pageAccess=await teamPageAccess(page.id),sectionAccess=await teamSectionAccess(page.section_id);return Boolean(pageAccess?.can_edit||sectionAccess?.can_edit)};
+  const collaborationCheck=path.match(/^\/collaboration-check\/(\d+)$/);if(collaborationCheck){const page=await first(env,'SELECT id FROM pages WHERE id=?',Number(collaborationCheck[1]));if(!page||!await canEditPage(page))return reply({error:'Нямаш право за едновременна редакция на тази страница.'},403);return reply({ok:true,user:{id:user.id,name:user.name,role:user.role}})}
   const pageSnapshot=page=>({title:page.title||'',slug:page.slug||'',summary:page.summary||'',content:page.content||'',template:page.template||'Default',sectionId:page.section_id??page.sectionId??null,status:page.status||'draft'});
   const recordPageVersion=async(page,source='saved',draftKey='')=>{const snapshot=JSON.stringify(pageSnapshot(page)),latest=await first(env,'SELECT source,snapshot FROM page_versions WHERE (page_id=? AND page_id IS NOT NULL) OR (page_id IS NULL AND user_id=? AND draft_key=?) ORDER BY id DESC LIMIT 1',page.id||null,user.id,draftKey);if(latest?.snapshot===snapshot&&latest.source===source)return;await run(env,'INSERT INTO page_versions(page_id,user_id,draft_key,page_title,source,snapshot) VALUES(?,?,?,?,?,?)',page.id||null,user.id,draftKey,page.title||'',source,snapshot)};
   const canCommentPage=async page=>{const pageAccess=await teamPageAccess(page.id),sectionAccess=await teamSectionAccess(page.section_id);return Boolean(pageAccess?.can_comment||sectionAccess?.can_comment)};
@@ -607,6 +611,17 @@ export default {
     const origin=request.headers.get('origin');
     if(origin&&origin!==env.CMS_ORIGIN)return reply({error:'Origin is not allowed.'},403);
     if(request.method==='OPTIONS')return cors(new Response(null,{status:204}),origin,env.CMS_ORIGIN);
+    const collaborationMatch=new URL(request.url).pathname.match(/^\/collab\/pages\/(\d+)$/);
+    if(collaborationMatch){
+      if(request.headers.get('Upgrade')?.toLowerCase()!=='websocket')return cors(reply({error:'Едновременната редакция изисква WebSocket връзка.'},426),origin,env.CMS_ORIGIN);
+      if(!env.PAGE_COLLABORATION)return cors(reply({error:'Cloudflare Durable Object за съвместна редакция не е настроен.'},503),origin,env.CMS_ORIGIN);
+      const currentUrl=new URL(request.url),token=currentUrl.searchParams.get('token');if(!token)return cors(reply({error:'Липсва входен токен.'},401),origin,env.CMS_ORIGIN);
+      const checkUrl=new URL(request.url);checkUrl.pathname=`/api/collaboration-check/${collaborationMatch[1]}`;checkUrl.search='';
+      const authorization=await handle(new Request(checkUrl,{headers:{Authorization:`Bearer ${token}`}}),env);if(!authorization.ok)return cors(authorization,origin,env.CMS_ORIGIN);
+      const actor=await authorization.json();
+      const headers=new Headers(request.headers);headers.delete('authorization');headers.set('x-cms-user-id',String(actor.user.id));headers.set('x-cms-user-name',String(actor.user.name||'Редактор'));headers.set('x-cms-user-color',`hsl(${(Number(actor.user.id)*67)%360} 48% 42%)`);
+      const room=env.PAGE_COLLABORATION.get(env.PAGE_COLLABORATION.idFromName(`page:${collaborationMatch[1]}`));return room.fetch(new Request(request,{headers}));
+    }
     try{return cors(await handle(request,env),origin,env.CMS_ORIGIN)}catch(error){return cors(reply({error:error?.message||'Вътрешна грешка.'},500),origin,env.CMS_ORIGIN)}
   }
 };

@@ -90,12 +90,33 @@ function PageRows({ pages, open, comments, remove, isAdmin, withdrawReview }) {
 
 const DEFAULT_PAGE_TEMPLATE = `<article class="page-layout"><header class="page-layout-header"><p class="page-layout-site">{{siteName}}</p>{{logo}}<h1>{{title}}</h1><p class="page-layout-summary">{{summary}}</p></header><main class="page-layout-content">{{content}}</main></article>`;
 
+const THEME_DOCS = {
+  overview: { title: 'Как работи темата', body: 'Темата е CSS, който се добавя към общия stylesheet на сайта. Използвай CSS променливите за цветовете и шрифтовете, за да се запазят светлият и тъмният режим. Прегледът вдясно се обновява при всяка промяна.' },
+  html: { title: 'HTML класове', body: 'Класове на сайта: .site-header, .site-header-inner, .site-header-actions, .site-brand, .site-brand-copy, .site-brand-logo, .brand-glyph, .small, .site-nav-dropdown, .site-nav-dropdown-menu, .theme-toggle, .site-search-panel, .site-search-submit, .site-search-result, .site-search-hint, .site-skeleton, .skeleton-line, .w-40, .w-60, .w-80, .h-lg, .article-header, .article-eyebrow, .article-title, .article-summary, .article-body, .site-empty, .site-empty-glyph, .site-empty-btn, .template-site-logo, .site-footer, .site-footer-inner, .footer-brand и .footer-cms-link. ID куки за JS са #site-content, #site-nav, #site-tagline, #site-search-toggle, #site-search-results, #theme-toggle, #read-progress и #footer-copy. Съдържанието поддържа и семантични h2–h4, p, a, blockquote, ul/ol, table, pre и code.' },
+  css: { title: 'CSS токени и селектори', body: 'Токени: --paper (фон), --paper-elevated (повърхности), --ink (основен текст), --ink-soft (текст в статия), --muted (вторичен текст), --line (рамки), --accent (акцент), --accent-soft (мек акцент), --sage (зелен акцент), --serif, --display, --sans, --shadow-sm и --shadow-md. Светла палитра: #faf8f3, #ffffff, #1b1e1a, #40443d, #73766c, #e4e1d6, #9c4a31, #2e6650. Тъмна: #121519, #191d23, #eef1f5, #c5cbd4, #8e96a3, #282e37, #df9476, #58b891. За тъмните стойности ползвай :root[data-theme="dark"].' },
+  fonts: { title: 'Шрифтове', body: '--serif е за заглавия и цитати (Cormorant Garamond с Georgia fallback), --display е за показни заглавия (Manrope), а --sans е за навигация и основния текст (DM Sans). Пример: .article-title { font-family: var(--serif); }' },
+  js: { title: 'JavaScript и теми', body: 'Темите се изпълняват като CSS и не добавят собствен JavaScript. Сайтът вече управлява режима чрез html[data-theme="light"|"dark"] и data-theme атрибута; бутонът #theme-toggle сменя режима. JS за навигация, търсене, лого и публикувано съдържание е в site.js. Не променяй тези механизми от CSS.' },
+};
+
+function ThemeDocs({ onInsert }) {
+  const [tab, setTab] = useState('overview');
+  const [copied, setCopied] = useState(false);
+  const current = THEME_DOCS[tab];
+  const snippet = tab === 'css' ? `:root {\n  --accent: #9c4a31;\n  --paper: #faf8f3;\n  --serif: 'Cormorant Garamond', Georgia, serif;\n}\n\n:root[data-theme="dark"] {\n  --accent: #df9476;\n  --paper: #121519;\n}\n\n.article-title { font-family: var(--serif); color: var(--ink); }\n` : tab === 'html' ? `<header class="article-header">\n  <p class="article-eyebrow">Тема</p>\n  <h1 class="article-title">Заглавие</h1>\n  <p class="article-summary">Кратко описание</p>\n</header>\n<main class="article-body">Съдържание…</main>\n` : '';
+  return <section className="theme-docs" aria-label="Документация на темите">
+    <div className="theme-docs-tabs">{Object.entries(THEME_DOCS).map(([id, doc]) => <button type="button" className={tab === id ? 'active' : ''} key={id} onClick={() => setTab(id)}>{doc.title}</button>)}</div>
+    <div className="theme-docs-content"><div><h3>{current.title}</h3><p>{current.body}</p></div>{snippet && <pre><code>{snippet}</code></pre>}</div>
+    {snippet && <div className="theme-docs-actions"><button type="button" className="btn btn-light btn-small" onClick={() => { onInsert(snippet); }}>Вмъкни пример в редактора</button><button type="button" className="btn btn-light btn-small" onClick={async () => { try { await navigator.clipboard.writeText(snippet); setCopied(true); setTimeout(() => setCopied(false), 1500); } catch {} }}>{copied ? 'Копирано' : 'Копирай пример'}</button></div>}
+  </section>;
+}
+
 function EntityPanel({ type, title, desc, flash, actor }) {
   const [items, setItems] = useState([]);
   const [form, setForm] = useState(false);
   const [code, setCode] = useState('');
   const [editing, setEditing] = useState(null);
   const [editorMode, setEditorMode] = useState('visual');
+  const [themeDocsOpen, setThemeDocsOpen] = useState(false);
 
   useEffect(() => {
     api(`/${type}`).then(setItems).catch((e) => flash(e.message));
@@ -216,6 +237,8 @@ function EntityPanel({ type, title, desc, flash, actor }) {
               </div>
               <div className="field">
                 <label>{type === 'themes' ? 'CSS стилове (VS Code IDE)' : 'HTML структура (VS Code IDE)'}</label>
+                {type === 'themes' && <div className="theme-studio-tools"><span><i className="fa-solid fa-eye" /> Жив преглед на цяла примерна страница</span><button type="button" className="btn btn-light btn-small" onClick={() => setThemeDocsOpen((open) => !open)}><i className="fa-regular fa-circle-question" /> {themeDocsOpen ? 'Скрий документацията' : 'Документация и справочник'}</button></div>}
+                {type === 'themes' && themeDocsOpen && <ThemeDocs onInsert={(snippet) => setCode((current) => `${current}${current.trim() ? '\n\n' : ''}${snippet}`)} />}
                 {type === 'templates' && <p className="sub template-token-help">Шаблонът оформя една страница. Използвай {'{{title}}'}, {'{{summary}}'}, {'{{content}}'}, {'{{siteName}}'} и {'{{logo}}'}. Можеш да го редактираш визуално или с HTML/CSS.</p>}
                 {type === 'templates' && <div className="template-editor-modes"><button type="button" className={`btn btn-small ${editorMode === 'visual' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('visual')}><i className="fa-solid fa-wand-magic-sparkles" /> Визуално</button><button type="button" className={`btn btn-small ${editorMode === 'code' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('code')}><i className="fa-solid fa-code" /> HTML/CSS код</button></div>}
                 {type === 'templates' && editorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={code || DEFAULT_PAGE_TEMPLATE} onChange={setCode} siteTheme="light" /></div> : <VsCodeIde mode={type === 'themes' ? 'theme' : 'template'} value={code} onChange={setCode} height="calc(100vh - 250px)" />}

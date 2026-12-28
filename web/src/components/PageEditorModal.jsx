@@ -1,8 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { api } from '../api.js';
+import * as Y from 'yjs';
+import DiffMatchPatch from 'diff-match-patch';
+import { API, api } from '../api.js';
+import { firebaseAuth } from '../firebase.js';
 import StudioEditor from './StudioEditor.jsx';
 import VsCodeIde from './VsCodeIde.jsx';
 import { SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
+
+const encodeCollabUpdate = update => {
+  let binary = '';
+  const bytes = new Uint8Array(update);
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  return btoa(binary);
+};
+const decodeCollabUpdate = value => Uint8Array.from(atob(value), character => character.charCodeAt(0));
+const textDiffer = new DiffMatchPatch();
 
 export default function PageEditorModal({ item, user, onClose, onSaved, flash }) {
   const draftKey = `${user.id}-${item?.id || 'new'}`;
@@ -44,6 +56,8 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
       : 'Всички промени са запазени'
   );
   const [saving, setSaving] = useState(false);
+  const [collaborationStatus, setCollaborationStatus] = useState(item?.id ? 'connecting' : 'save-first');
+  const [collaborators, setCollaborators] = useState([]);
   const [versionsOpen, setVersionsOpen] = useState(false);
   const [versionsTab, setVersionsTab] = useState('local');
   const [localVersions, setLocalVersions] = useState(readLocalVersions);
@@ -60,6 +74,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
   const canAssignSection = user.role === 'owner' || (user.role === 'admin' && user.permissions?.actions?.['sections.move-pages'] !== false);
 
   const draftRef = useRef(draft);
+  const collaborationRef = useRef(null);
   const dirtyRef = useRef(Boolean(initial.title && !initial._synced));
   const revisionRef = useRef(0);
 
@@ -78,6 +93,156 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
       setLocalError('Не успях да запазя черновата в този браузър.');
     }
   }
+
+  function updateContent(content) {
+    updateDraft({ content });
+    collaborationRef.current?.applyLocal(content);
+  }
+
+  useEffect(() => {
+    if (!item?.id) { setCollaborationStatus('save-first'); return undefined; }
+    let disposed = false;
+    let reconnectTimer = null;
+    let cacheTimer = null;
+    let accessTimer = null;
+    let blocked = false;
+    let socket = null;
+    let synchronized = false;
+    let ownConnectionId = '';
+    let lastPresence = 0;
+    const doc = new Y.Doc();
+    const sharedHtml = doc.getText('page-html');
+    const cacheKey = `cms-collab:${user.id}:${item.id}`;
+    try { const cached = sessionStorage.getItem(cacheKey); if (cached) Y.applyUpdate(doc, decodeCollabUpdate(cached), 'local-cache'); } catch {}
+
+    const applyLocal = content => {
+      if (!synchronized) return;
+      const current = sharedHtml.toString();
+      if (current === content) return;
+      const differences = textDiffer.diff_main(current, content);
+      textDiffer.diff_cleanupEfficiency(differences);
+      const edits = [];
+      let baseIndex = 0, pending = null;
+      const flush = () => { if (pending) edits.push(pending); pending = null; };
+      for (const [operation, text] of differences) {
+        if (operation === 0) { flush(); baseIndex += text.length; }
+        else {
+          if (!pending) pending = { index: baseIndex, remove: 0, insert: '' };
+          if (operation === -1) { pending.remove += text.length; baseIndex += text.length; }
+          if (operation === 1) pending.insert += text;
+        }
+      }
+      flush();
+      doc.transact(() => {
+        for (const edit of edits.reverse()) {
+          if (edit.remove) sharedHtml.delete(edit.index, edit.remove);
+          if (edit.insert) sharedHtml.insert(edit.index, edit.insert);
+        }
+      }, 'local-editor');
+    };
+    const sendPresence = (x, y) => {
+      const now = Date.now();
+      if (!socket || socket.readyState !== WebSocket.OPEN || now - lastPresence < 70) return;
+      lastPresence = now;
+      socket.send(JSON.stringify({ type: 'presence', x, y }));
+    };
+    const scheduleCache = () => {
+      clearTimeout(cacheTimer);
+      cacheTimer = setTimeout(() => {
+        try { sessionStorage.setItem(cacheKey, encodeCollabUpdate(Y.encodeStateAsUpdate(doc))); } catch {}
+      }, 800);
+    };
+    collaborationRef.current = { applyLocal, sendPresence };
+
+    const connect = async () => {
+      if (disposed || blocked) return;
+      try {
+        const currentUser = firebaseAuth.currentUser;
+        if (!currentUser) throw new Error('Влез, за да се свържеш със съвместната сесия.');
+        const token = await currentUser.getIdToken();
+        const url = new URL(`/collab/pages/${item.id}`, API || window.location.origin);
+        url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+        url.searchParams.set('token', token);
+        const nextSocket = new WebSocket(url);
+        socket = nextSocket;
+        if (accessTimer) clearInterval(accessTimer);
+        accessTimer = setInterval(async () => {
+          try { await api(`/collaboration-check/${item.id}`); }
+          catch {
+            blocked = true;
+            setCollaborationStatus('offline');
+            flash('Съвместната сесия е затворена, защото правото за редакция е премахнато.');
+            nextSocket.close(4003, 'Page edit access revoked');
+          }
+        }, 60000);
+        nextSocket.onopen = () => { if (!disposed) setCollaborationStatus('connecting'); };
+        nextSocket.onmessage = event => {
+          let message;
+          try { message = JSON.parse(event.data); } catch { return; }
+          if (message.type === 'sync') {
+            ownConnectionId = message.connectionId || '';
+            try { if (message.update) Y.applyUpdate(doc, decodeCollabUpdate(message.update), 'remote'); } catch { return; }
+            synchronized = true;
+            if (!sharedHtml.length) {
+              const seed = draftRef.current.content || '';
+              if (seed && nextSocket.readyState === WebSocket.OPEN) nextSocket.send(JSON.stringify({ type: 'seed', content: seed }));
+            } else if (sharedHtml.toString() !== draftRef.current.content) {
+              const remoteContent = sharedHtml.toString();
+              const hadUnsyncedDraft = dirtyRef.current;
+              updateDraft({ content: remoteContent });
+              if (hadUnsyncedDraft) flash('Заредих общата версия. Незапазената чернова остава в локалния архив на версиите.');
+            }
+            try { sessionStorage.setItem(cacheKey, encodeCollabUpdate(Y.encodeStateAsUpdate(doc))); } catch {}
+            if (sharedHtml.length && nextSocket.readyState === WebSocket.OPEN) nextSocket.send(JSON.stringify({ type: 'update', update: encodeCollabUpdate(Y.encodeStateAsUpdate(doc)) }));
+            setCollaborationStatus('online');
+          } else if (message.type === 'update' && message.update) {
+            try {
+              Y.applyUpdate(doc, decodeCollabUpdate(message.update), 'remote');
+              const remoteContent = sharedHtml.toString();
+              if (remoteContent !== draftRef.current.content) updateDraft({ content: remoteContent });
+              scheduleCache();
+            } catch {}
+          } else if (message.type === 'presence-list') {
+            setCollaborators((message.peers || []).filter(peer => peer.connectionId !== ownConnectionId));
+          } else if (message.type === 'presence' && message.peer?.connectionId !== ownConnectionId) {
+            setCollaborators(current => [...current.filter(peer => peer.connectionId !== message.peer.connectionId), message.peer]);
+          } else if (message.type === 'leave') {
+            setCollaborators(current => current.filter(peer => peer.connectionId !== message.connectionId));
+          }
+        };
+        nextSocket.onerror = () => { if (!disposed) setCollaborationStatus('offline'); };
+        nextSocket.onclose = () => {
+          if (socket === nextSocket && !disposed) {
+            setCollaborationStatus('offline');
+            reconnectTimer = setTimeout(connect, 2000);
+          }
+        };
+      } catch (error) {
+        if (!disposed) {
+          setCollaborationStatus('offline');
+          flash(`Съвместното редактиране не се свърза: ${error.message}`);
+          reconnectTimer = setTimeout(connect, 5000);
+        }
+      }
+    };
+    const onDocUpdate = (update, origin) => {
+      scheduleCache();
+      if (origin === 'remote' || !synchronized || !socket || socket.readyState !== WebSocket.OPEN) return;
+      socket.send(JSON.stringify({ type: 'update', update: encodeCollabUpdate(update) }));
+    };
+    doc.on('update', onDocUpdate);
+    connect();
+    return () => {
+      disposed = true;
+      clearTimeout(reconnectTimer);
+      clearTimeout(cacheTimer);
+      clearInterval(accessTimer);
+      doc.off('update', onDocUpdate);
+      collaborationRef.current = null;
+      if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+      doc.destroy();
+    };
+  }, [item?.id, user.id]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -381,6 +546,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
           <span className="cms-editor-save-state" title={saveState}>
             ● {saveState}
           </span>
+          <span className={`cms-collaboration-status ${collaborationStatus}`} title={collaborationStatus === 'online' ? 'Промените се сливат в реално време' : collaborationStatus === 'offline' ? 'Локалните промени се пазят и ще се синхронизират при връзка' : collaborationStatus === 'save-first' ? 'Запази страницата, за да започнете съвместна редакция' : 'Свързване със съвместната сесия'}><i className={`fa-solid ${collaborationStatus === 'online' ? 'fa-users' : collaborationStatus === 'offline' ? 'fa-cloud-arrow-up' : 'fa-spinner fa-spin'}`} />{collaborationStatus === 'online' ? `${collaborators.length + 1} онлайн` : collaborationStatus === 'offline' ? 'Офлайн' : collaborationStatus === 'save-first' ? 'Запази за съвместна работа' : 'Свързване…'}</span>
           <button type="button" className="btn btn-light btn-small" onClick={openVersionHistory} title="История на версиите"><i className="fa-solid fa-clock-rotate-left" /> Версии</button>
           <button
             type="button"
@@ -420,7 +586,8 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
         {mode === 'wysiwyg' && (
           fontsLoaded ? <StudioEditor
             value={draft.content}
-            onChange={(content) => updateDraft({ content })}
+            onChange={updateContent}
+            collaboration={{ peers: collaborators, onPointer: (x, y) => collaborationRef.current?.sendPresence(x, y) }}
             sidebarContent={pageSettingsSidebar}
             fonts={fontConfig}
             siteTheme={siteTheme}
@@ -433,17 +600,10 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
         )}
 
         {mode === 'ide' && (
-          <VsCodeIde
-            mode="page"
-            value={draft.content}
-            onChange={(content) => updateDraft({ content })}
-            meta={draft}
-            onMetaChange={updateDraft}
-            siteTheme={siteTheme}
-            onSiteThemeChange={setSiteTheme}
-            siteBackground={siteBackground}
-            height="calc(100vh - 58px)"
-          />
+          <div className="collab-ide-wrap" onPointerMove={(event) => { const bounds = event.currentTarget.getBoundingClientRect(); collaborationRef.current?.sendPresence((event.clientX - bounds.left) / bounds.width, (event.clientY - bounds.top) / bounds.height); }}>
+            <VsCodeIde mode="page" value={draft.content} onChange={updateContent} meta={draft} onMetaChange={updateDraft} siteTheme={siteTheme} onSiteThemeChange={setSiteTheme} siteBackground={siteBackground} height="calc(100vh - 58px)" />
+            {collaborators.filter(peer => Number.isFinite(peer.x) && Number.isFinite(peer.y)).map(peer => <div key={peer.connectionId} className="studio-collaborator-cursor" style={{ left: `${peer.x * 100}%`, top: `${peer.y * 100}%`, '--collaborator-color': peer.color }} aria-hidden="true"><i className="fa-solid fa-arrow-pointer" /><span>{peer.name}</span></div>)}
+          </div>
         )}
 
         {mode === 'preview' && (

@@ -114,13 +114,17 @@ function colorToHex(value, fallback = '#ffffff') {
   return rgb ? `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')}` : fallback;
 }
 
-export default function StudioEditor({ value, onChange, sidebarContent, fonts, siteTheme = 'light', onSiteThemeChange, siteBackground = { light: '#faf8f3', dark: '#121519' }, onSiteBackgroundChange, onSaveSiteBackground, canChangeSiteBackground = true }) {
+export default function StudioEditor({ value, onChange, sidebarContent, fonts, siteTheme = 'light', onSiteThemeChange, siteBackground = { light: '#faf8f3', dark: '#121519' }, onSiteBackgroundChange, onSaveSiteBackground, canChangeSiteBackground = true, collaboration }) {
   const hostRef = useRef(null);
   const editorRef = useRef(null);
   const imageUploadRef = useRef(null);
   const fileUploadRef = useRef(null);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
+  const collaborationRef = useRef(collaboration);
+  collaborationRef.current = collaboration;
+  const lastAppliedValueRef = useRef(value);
+  const skipSyncRef = useRef(false);
   const zoomRef = useRef(100);
   const nudgeRef = useRef(new Map());
   const guidesEnabledRef = useRef(true);
@@ -256,7 +260,9 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
     const sync = () => {
       const css = ed.getCss();
       const bodyHtml = ed.getHtml();
-      onChangeRef.current(css ? `<style data-cms-style>${css}</style>${bodyHtml}` : bodyHtml);
+      const next = css ? `<style data-cms-style>${css}</style>${bodyHtml}` : bodyHtml;
+      lastAppliedValueRef.current = next;
+      if (!skipSyncRef.current) onChangeRef.current(next);
     };
     ed.on('update', sync);
     ed.on('component:selected', () => setCtxMenu(null));
@@ -277,6 +283,21 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
       const frameEl = ed.Canvas.getFrameEl();
       const frameDoc = frameEl?.contentDocument;
       if (!frameDoc) return;
+
+      if (frameDoc.documentElement.dataset.cmsCollabPointer !== 'true') {
+        frameDoc.documentElement.dataset.cmsCollabPointer = 'true';
+        frameDoc.addEventListener('pointermove', event => {
+          const wrapper = hostRef.current?.closest('.studio-canvas-wrap');
+          if (!wrapper || !frameEl) return;
+          const wrapBounds = wrapper.getBoundingClientRect();
+          const frameBounds = frameEl.getBoundingClientRect();
+          const scaleX = frameBounds.width / Math.max(1, frameEl.clientWidth);
+          const scaleY = frameBounds.height / Math.max(1, frameEl.clientHeight);
+          const x = (frameBounds.left + event.clientX * scaleX - wrapBounds.left) / wrapBounds.width;
+          const y = (frameBounds.top + event.clientY * scaleY - wrapBounds.top) / wrapBounds.height;
+          collaborationRef.current?.onPointer?.(Math.max(0, Math.min(1, x)), Math.max(0, Math.min(1, y)));
+        });
+      }
 
       let guideLayer = frameDoc.querySelector('.cms-smart-guides');
       if (!guideLayer) {
@@ -511,6 +532,19 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
       ed.destroy();
     };
   }, []);
+
+  useEffect(() => {
+    const ed = editorRef.current;
+    if (!ed || value === lastAppliedValueRef.current) return;
+    const parsed = new DOMParser().parseFromString(value || '<p></p>', 'text/html');
+    const styleEl = parsed.querySelector('style[data-cms-style], style');
+    const html = parsed.body.innerHTML.replace(/<style[\s\S]*?<\/style>/gi, '') || '<p></p>';
+    skipSyncRef.current = true;
+    ed.setComponents(html);
+    ed.setStyle(styleEl?.textContent || '');
+    lastAppliedValueRef.current = value;
+    queueMicrotask(() => { skipSyncRef.current = false; });
+  }, [value]);
 
   useEffect(() => {
     const frameDoc = editorRef.current?.Canvas.getFrameEl()?.contentDocument;
@@ -1011,6 +1045,10 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
         {/* Center Figma Artboard Canvas */}
         <div
           className="studio-canvas-wrap"
+          onPointerMove={(event) => {
+            const bounds = event.currentTarget.getBoundingClientRect();
+            collaborationRef.current?.onPointer?.((event.clientX - bounds.left) / bounds.width, (event.clientY - bounds.top) / bounds.height);
+          }}
           onPointerDown={(e) => {
             if (!((navTool === 'hand' && e.button === 0) || e.button === 1)) return;
             const canvas = editorRef.current?.Canvas;
@@ -1041,6 +1079,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
           }}
         >
           <div ref={hostRef} className="studio-gjs-host" />
+          {collaboration?.peers?.filter(peer => Number.isFinite(peer.x) && Number.isFinite(peer.y)).map(peer => <div key={peer.connectionId} className="studio-collaborator-cursor" style={{ left: `${peer.x * 100}%`, top: `${peer.y * 100}%`, '--collaborator-color': peer.color }} aria-hidden="true"><i className="fa-solid fa-arrow-pointer" /><span>{peer.name}</span></div>)}
           <input className="canvas-scrollbar-x" aria-label="Хоризонтално придвижване" title="Плъзни за движение наляво и надясно" type="range" min="-1200" max="1200" value={canvasPosition.x} onChange={(e) => { const x = Number(e.target.value); panCanvas(x - canvasPosition.x, 0); }} />
           <input className="canvas-scrollbar-y" aria-label="Вертикално придвижване" title="Плъзни за движение нагоре и надолу" type="range" min="-1200" max="1200" value={canvasPosition.y} onChange={(e) => { const y = Number(e.target.value); panCanvas(0, y - canvasPosition.y); }} />
         </div>
