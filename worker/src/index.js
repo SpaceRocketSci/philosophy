@@ -108,7 +108,8 @@ async function githubFailure(response, action) {
   const raw=await response.text();let detail={};try{detail=JSON.parse(raw)}catch{}
   const reason=detail.message||raw.trim().replace(/\s+/g,' ').slice(0,400)||'GitHub не върна описание на отказа.';
   const requestId=response.headers.get('x-github-request-id');
-  return `${action} (${response.status}): ${reason}${requestId?` · GitHub request ID ${requestId}`:''}`;
+  const hint=response.status===401?' Обнови GitHub Actions secret CMS_GITHUB_TOKEN с валиден токен и стартирай Deploy CMS Worker отново.':response.status===403?' Провери Contents: read and write, repository selection и одобрение на токена.':'';
+  return `${action} (${response.status}): ${reason}${requestId?` · GitHub request ID ${requestId}`:''}${hint}`;
 }
 
 async function publish(env) {
@@ -125,12 +126,12 @@ async function publish(env) {
   const existing = await github(null, env, path, { headers:{'X-GitHub-Api-Version':'2022-11-28'} });
   let sha;
   if (existing.ok) { const file=await existing.json(); sha=file.sha; if(file.encoding==='base64'){const binary=atob(file.content.replace(/\s/g,'')),decoded=new TextDecoder().decode(Uint8Array.from(binary,char=>char.charCodeAt(0)));if(decoded===serialized)return false;} }
-  else if (existing.status !== 404) throw new Error(`${await githubFailure(existing,'GitHub отказа да прочете content.json.')} Провери Content read/write, repository selection и одобрение на токена.`);
+  else if (existing.status !== 404) throw new Error(await githubFailure(existing,'GitHub отказа да прочете content.json.'));
   const [owner] = String(env.GITHUB_REPOSITORY).split('/');
   const body = { message:'Publish CMS content', branch, content:b64(new TextEncoder().encode(serialized)), committer:{name:env.OWNER_NAME||'Pages CMS',email:env.OWNER_EMAIL||`${owner}@users.noreply.github.com`} };
   if (sha) body.sha=sha;
   const saved=await github(null,env,path,{method:'PUT',body:JSON.stringify(body)});
-  if(!saved.ok){const detail=await saved.json().catch(()=>({}));throw new Error(`GitHub Pages публикуването се провали (${saved.status}): ${detail.message||'провери Contents: write правото'}.`)}
+  if(!saved.ok)throw new Error(await githubFailure(saved,'GitHub Pages публикуването се провали.'));
   return true;
 }
 
