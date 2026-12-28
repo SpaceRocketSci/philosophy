@@ -89,6 +89,17 @@ function PageRows({ pages, open, comments, remove, isAdmin, withdrawReview }) {
 }
 
 const DEFAULT_PAGE_TEMPLATE = `<article class="page-layout"><header class="page-layout-header"><p class="page-layout-site">{{siteName}}</p>{{logo}}<h1>{{title}}</h1><p class="page-layout-summary">{{summary}}</p></header><main class="page-layout-content">{{content}}</main></article>`;
+const TEMPLATE_PRESETS = [
+  { name: 'Есе и цитат', description: 'Елегантна рамка за философско есе с акцент върху заглавието и цитатите.', markup: `<article class="essay-layout"><header class="article-header"><p class="article-eyebrow">{{siteName}} · Есе</p>{{logo}}<h1 class="article-title">{{title}}</h1><p class="article-summary">{{summary}}</p></header><main class="article-body">{{content}}</main><footer><p style="text-align:center;color:#73766c;font-size:13px;margin-top:48px">Край на есето · {{siteName}}</p></footer></article>` },
+  { name: 'Тематичен обзор', description: 'Подреден шаблон за обзор или анализ с ясно въведение и секции.', markup: `<article class="review-layout"><header class="article-header"><p class="article-eyebrow">Тематичен обзор</p>{{logo}}<h1 class="article-title">{{title}}</h1><p class="article-summary">{{summary}}</p><p style="font-size:13px;color:#73766c">Публикувано в {{siteName}}</p></header><section class="article-body"><h2>Въведение</h2><p>{{summary}}</p><hr>{{content}}</section></article>` },
+];
+
+const DEFAULT_SITE_FONTS = { families: ['DM Sans', 'Cormorant Garamond', 'Manrope'], body: 'DM Sans', heading: 'Cormorant Garamond' };
+
+function googleFontHref(family) {
+  const params = new URLSearchParams({ family: `${family}:wght@400;500;600;700`, display: 'swap' });
+  return `https://fonts.googleapis.com/css2?${params}`;
+}
 
 const THEME_DOCS = {
   overview: { title: 'Как работи темата', body: 'Темата е CSS, който се добавя към общия stylesheet на сайта. Използвай CSS променливите за цветовете и шрифтовете, за да се запазят светлият и тъмният режим. Прегледът вдясно се обновява при всяка промяна.' },
@@ -117,9 +128,15 @@ function EntityPanel({ type, title, desc, flash, actor }) {
   const [editing, setEditing] = useState(null);
   const [editorMode, setEditorMode] = useState('visual');
   const [themeDocsOpen, setThemeDocsOpen] = useState(false);
+  const [siteFonts, setSiteFonts] = useState(DEFAULT_SITE_FONTS);
 
   useEffect(() => {
     api(`/${type}`).then(setItems).catch((e) => flash(e.message));
+  }, [type]);
+
+  useEffect(() => {
+    if (type !== 'themes') return;
+    api('/fonts').then((fonts) => setSiteFonts({ ...DEFAULT_SITE_FONTS, ...fonts })).catch(() => {});
   }, [type]);
 
   async function save(e) {
@@ -241,7 +258,8 @@ function EntityPanel({ type, title, desc, flash, actor }) {
                 {type === 'themes' && themeDocsOpen && <ThemeDocs onInsert={(snippet) => setCode((current) => `${current}${current.trim() ? '\n\n' : ''}${snippet}`)} />}
                 {type === 'templates' && <p className="sub template-token-help">Шаблонът оформя една страница. Използвай {'{{title}}'}, {'{{summary}}'}, {'{{content}}'}, {'{{siteName}}'} и {'{{logo}}'}. Можеш да го редактираш визуално или с HTML/CSS.</p>}
                 {type === 'templates' && <div className="template-editor-modes"><button type="button" className={`btn btn-small ${editorMode === 'visual' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('visual')}><i className="fa-solid fa-wand-magic-sparkles" /> Визуално</button><button type="button" className={`btn btn-small ${editorMode === 'code' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('code')}><i className="fa-solid fa-code" /> HTML/CSS код</button></div>}
-                {type === 'templates' && editorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={code || DEFAULT_PAGE_TEMPLATE} onChange={setCode} siteTheme="light" /></div> : <VsCodeIde mode={type === 'themes' ? 'theme' : 'template'} value={code} onChange={setCode} height="calc(100vh - 250px)" />}
+                {type === 'templates' && <div className="template-presets"><span>Готови оформления:</span>{TEMPLATE_PRESETS.map((preset) => <button key={preset.name} type="button" className="btn btn-light btn-small" onClick={(event) => { setCode(preset.markup); const form = event.currentTarget.closest('form'); if (form?.elements.name) form.elements.name.value = preset.name; if (form?.elements.description) form.elements.description.value = preset.description; }}><i className="fa-solid fa-wand-magic-sparkles" /> {preset.name}</button>)}</div>}
+                {type === 'templates' && editorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={code || DEFAULT_PAGE_TEMPLATE} onChange={setCode} siteTheme="light" /></div> : <VsCodeIde mode={type === 'themes' ? 'theme' : 'template'} value={code} onChange={setCode} height="calc(100vh - 250px)" fontConfig={siteFonts} />}
                 <input type="hidden" name={type === 'themes' ? 'styles' : 'markup'} value={code} readOnly />
               </div>
               <div className="modal-actions">
@@ -965,14 +983,24 @@ function MediaPanel({ flash }) {
   );
 }
 
-const DEFAULT_SITE_FONTS = { families: ['DM Sans', 'Cormorant Garamond', 'Manrope'], body: 'DM Sans', heading: 'Cormorant Garamond' };
-
 function FontsPanel({ flash }) {
   const [config, setConfig] = useState(DEFAULT_SITE_FONTS);
   const [newFamily, setNewFamily] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => { api('/fonts').then(setConfig).catch((error) => flash(error.message)); }, []);
+
+  useEffect(() => {
+    const links = config.families.map((family) => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = googleFontHref(family);
+      link.dataset.fontPreview = family;
+      document.head.append(link);
+      return link;
+    });
+    return () => links.forEach((link) => link.remove());
+  }, [config.families]);
 
   function addFont(event) {
     event.preventDefault();

@@ -67,6 +67,7 @@ export default function VsCodeIde({
   siteTheme = 'light',
   onSiteThemeChange,
   siteBackground = { light: '#faf8f3', dark: '#121519' },
+  fontConfig = { families: ['DM Sans', 'Cormorant Garamond', 'Manrope'], body: 'DM Sans', heading: 'Cormorant Garamond' },
 }) {
   const isSingleCss = mode === 'theme';
   const isSingleHtml = mode === 'template';
@@ -98,6 +99,7 @@ export default function VsCodeIde({
   const [activity, setActivity] = useState('explorer'); // explorer | search | extensions | snippets
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [previewOpen, setPreviewOpen] = useState(true);
+  const [previewSource, setPreviewSource] = useState('preview');
   const [previewDevice, setPreviewDevice] = useState('desktop');
   const [localSiteTheme, setLocalSiteTheme] = useState(() => localStorage.getItem('cms-site-theme-preview') || 'light');
   const activeSiteTheme = onSiteThemeChange ? siteTheme : localSiteTheme;
@@ -270,9 +272,15 @@ export default function VsCodeIde({
   const previewDoc = useMemo(() => {
     const rawPaper = siteBackground?.[activeSiteTheme];
     const previewPaper = /^#[0-9a-f]{6}$/i.test(rawPaper || '') ? rawPaper : '#faf8f3';
-    const previewThemeCss = `${SITE_THEME_PREVIEW_CSS}\n:root{--paper:${previewPaper}}`;
+    const bodyFont = fontConfig?.families?.includes(fontConfig?.body) ? fontConfig.body : 'DM Sans';
+    const headingFont = fontConfig?.families?.includes(fontConfig?.heading) ? fontConfig.heading : 'Cormorant Garamond';
+    const fontLinks = [...new Set([bodyFont, headingFont, ...(fontConfig?.families || [])])].map((family) => {
+      const params = new URLSearchParams({ family: `${family}:wght@400;500;600;700`, display: 'swap' });
+      return `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?${params}">`;
+    }).join('');
+    const previewThemeCss = `${SITE_THEME_PREVIEW_CSS}\n:root{--paper:${previewPaper};--sans:"${bodyFont}",sans-serif;--serif:"${headingFont}",Georgia,serif;--display:"${headingFont}",sans-serif} body{font-family:var(--sans)}`;
     if (isSingleCss) {
-      return `<!doctype html><html lang="bg" data-theme="${activeSiteTheme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Преглед на тема</title><style>${previewThemeCss}\n*{box-sizing:border-box}body{padding:0;font-family:var(--sans)}.site-header{position:sticky;top:0;background:color-mix(in srgb,var(--paper) 90%,transparent);border-bottom:1px solid var(--line)}.site-header-inner,.site-footer-inner,#site-content{width:min(100% - 48px,1040px);margin:auto}.site-header-inner{min-height:72px;display:flex;align-items:center;justify-content:space-between;gap:20px}.site-brand{display:flex;align-items:center;gap:10px;color:var(--ink);font:700 22px var(--serif);text-decoration:none}.brand-glyph{display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--accent);border-radius:50%;color:var(--accent);background:var(--accent-soft)}#site-nav{display:flex;gap:6px;flex-wrap:wrap}#site-nav a{padding:7px 12px;color:var(--muted);text-decoration:none;border-radius:20px;font-size:13px}#site-nav a[aria-current=page]{color:var(--accent);background:var(--accent-soft)}#site-content{padding-block:58px 72px}.article-header{max-width:760px;margin:0 auto 34px}.article-eyebrow{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}.article-title{font:600 clamp(38px,6vw,64px)/1.04 var(--serif);letter-spacing:-.03em;margin:12px 0}.article-summary{color:var(--muted);font:400 19px/1.6 var(--serif)}.article-body{max-width:760px;margin:auto;color:var(--ink-soft);font:17px/1.85 var(--sans)}.article-body h2,.article-body h3{color:var(--ink);font-family:var(--serif);line-height:1.2}.article-body h2{font-size:32px;margin-top:1.6em}.article-body a{color:var(--accent)}.article-body blockquote{margin:28px 0;padding:16px 22px;border-left:3px solid var(--accent);background:var(--accent-soft);color:var(--ink);font:italic 20px/1.6 var(--serif)}.preview-card{padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--paper-elevated);box-shadow:var(--shadow-sm)}.preview-button{display:inline-block;padding:10px 16px;border-radius:8px;background:var(--accent);color:var(--paper-elevated)!important;text-decoration:none}.site-footer{border-top:1px solid var(--line);padding:24px 0;color:var(--muted)}.site-footer-inner{display:flex;justify-content:space-between;gap:12px}</style>${value || ''}</head><body><header class="site-header"><div class="site-header-inner"><a class="site-brand" href="#"><span class="brand-glyph">φ</span><span>Философия<small style="display:block;color:var(--muted);font:11px var(--sans)">Текстове и идеи</small></span></a><nav id="site-nav"><a href="#" aria-current="page">Начало</a><a href="#">Теми</a><a href="#">За проекта</a></nav><button class="theme-toggle" aria-label="Смени темата">☾</button></div></header><main id="site-content"><article><header class="article-header"><div class="article-eyebrow">Идеи · Философия</div><h1 class="article-title">Мисленето като път към свободата</h1><p class="article-summary">Кратко въведение, което показва заглавие, подзаглавие и типографията на избраната тема.</p></header><div class="article-body"><p>Философията започва с въпрос. Тя ни помага да подреждаме понятията, да проверяваме основанията си и да виждаме света от нова перспектива.</p><h2>Яснота и съмнение</h2><p>Добрата идея има нужда от спокойно пространство. Цветовете, разстоянията и шрифтовете трябва да помагат на читателя да следва мисълта.</p><blockquote>„Неизследваният живот не заслужава да бъде живян.“</blockquote><div class="preview-card"><h3>Картичка за съдържание</h3><p>Този блок показва граници, фон, сенки и оформление на вложено съдържание.</p><a class="preview-button" href="#">Примерен бутон</a></div><p>Това е още един параграф с <a href="#">примерна връзка</a>, списък с маркери и различни нива на контраст.</p><ul><li>Основен текст и акцент</li><li>Фон и повърхност на карта</li><li>Рамки и второстепенен текст</li></ul></div></article></main><footer class="site-footer"><div class="site-footer-inner"><span>φ Място за текстове и идеи.</span><span>Философия · Преглед на тема</span></div></footer></body></html>`;
+      return `<!doctype html><html lang="bg" data-theme="${activeSiteTheme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Преглед на тема</title>${fontLinks}<style>${previewThemeCss}\n*{box-sizing:border-box}body{padding:0;font-family:var(--sans)}.site-header{position:sticky;top:0;background:color-mix(in srgb,var(--paper) 90%,transparent);border-bottom:1px solid var(--line)}.site-header-inner,.site-footer-inner,#site-content{width:min(100% - 48px,1040px);margin:auto}.site-header-inner{min-height:72px;display:flex;align-items:center;justify-content:space-between;gap:20px}.site-brand{display:flex;align-items:center;gap:10px;color:var(--ink);font:700 22px var(--serif);text-decoration:none}.brand-glyph{display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--accent);border-radius:50%;color:var(--accent);background:var(--accent-soft)}#site-nav{display:flex;gap:6px;flex-wrap:wrap}#site-nav a{padding:7px 12px;color:var(--muted);text-decoration:none;border-radius:20px;font-size:13px}#site-nav a[aria-current=page]{color:var(--accent);background:var(--accent-soft)}#site-content{padding-block:58px 72px}.article-header{max-width:760px;margin:0 auto 34px}.article-eyebrow{color:var(--accent);font-size:12px;font-weight:700;letter-spacing:.1em;text-transform:uppercase}.article-title{font:600 clamp(38px,6vw,64px)/1.04 var(--serif);letter-spacing:-.03em;margin:12px 0}.article-summary{color:var(--muted);font:400 19px/1.6 var(--serif)}.article-body{max-width:760px;margin:auto;color:var(--ink-soft);font:17px/1.85 var(--sans)}.article-body h2,.article-body h3{color:var(--ink);font-family:var(--serif);line-height:1.2}.article-body h2{font-size:32px;margin-top:1.6em}.article-body a{color:var(--accent)}.article-body blockquote{margin:28px 0;padding:16px 22px;border-left:3px solid var(--accent);background:var(--accent-soft);color:var(--ink);font:italic 20px/1.6 var(--serif)}.preview-card{padding:20px;border:1px solid var(--line);border-radius:14px;background:var(--paper-elevated);box-shadow:var(--shadow-sm)}.preview-button{display:inline-block;padding:10px 16px;border-radius:8px;background:var(--accent);color:var(--paper-elevated)!important;text-decoration:none}.site-footer{border-top:1px solid var(--line);padding:24px 0;color:var(--muted)}.site-footer-inner{display:flex;justify-content:space-between;gap:12px}</style>${value || ''}</head><body><header class="site-header"><div class="site-header-inner"><a class="site-brand" href="#"><span class="brand-glyph">φ</span><span>Философия<small style="display:block;color:var(--muted);font:11px var(--sans)">Текстове и идеи</small></span></a><nav id="site-nav"><a href="#" aria-current="page">Начало</a><a href="#">Теми</a><a href="#">За проекта</a></nav><button class="theme-toggle" aria-label="Смени темата">☾</button></div></header><main id="site-content"><article><header class="article-header"><div class="article-eyebrow">Идеи · Философия</div><h1 class="article-title">Мисленето като път към свободата</h1><p class="article-summary">Кратко въведение, което показва заглавие, подзаглавие и типографията на избраната тема.</p></header><div class="article-body"><p>Философията започва с въпрос. Тя ни помага да подреждаме понятията, да проверяваме основанията си и да виждаме света от нова перспектива.</p><h2>Яснота и съмнение</h2><p>Добрата идея има нужда от спокойно пространство. Цветовете, разстоянията и шрифтовете трябва да помагат на читателя да следва мисълта.</p><blockquote>„Неизследваният живот не заслужава да бъде живян.“</blockquote><div class="preview-card"><h3>Картичка за съдържание</h3><p>Този блок показва граници, фон, сенки и оформление на вложено съдържание.</p><a class="preview-button" href="#">Примерен бутон</a></div><p>Това е още един параграф с <a href="#">примерна връзка</a>, списък с маркери и различни нива на контраст.</p><ul><li>Основен текст и акцент</li><li>Фон и повърхност на карта</li><li>Рамки и второстепенен текст</li></ul></div></article></main><footer class="site-footer"><div class="site-footer-inner"><span>φ Място за текстове и идеи.</span><span>Философия · Преглед на тема</span></div></footer></body></html>`;
     }
     if (isSingleHtml) {
       const doc = (value || '')
@@ -286,7 +294,14 @@ export default function VsCodeIde({
       return `<!doctype html><html data-theme="${activeSiteTheme}"><head><style>${previewThemeCss}</style></head><body>${doc}</body></html>`;
     }
     return `<!doctype html><html data-theme="${activeSiteTheme}"><head><meta charset="utf-8"><style>${previewThemeCss}\n${parsed.cssPart}</style></head><body>${parsed.htmlPart}</body></html>`;
-  }, [isSingleCss, isSingleHtml, value, parsed, activeSiteTheme, siteBackground?.light, siteBackground?.dark]);
+  }, [isSingleCss, isSingleHtml, value, parsed, activeSiteTheme, siteBackground?.light, siteBackground?.dark, fontConfig?.families, fontConfig?.body, fontConfig?.heading]);
+
+  const previewSourceText = useMemo(() => {
+    if (previewSource === 'css') return value || '/* Напиши CSS в theme.css — промените се виждат веднага в прегледа. */';
+    if (previewSource === 'html') return previewDoc.replace(/<style(?:\s+[^>]*)?>[\s\S]*?<\/style>/gi, '<!-- Базовите стилове и CSS на темата са в отделния CSS изглед. -->');
+    if (previewSource === 'js') return `// JS интеграция на темата от site.js\n// Темите добавят CSS; този код е част от сайта и управлява режима.\nconst themeKey = 'philosophy-site-theme';\n\nfunction setSiteTheme(mode, persist = true) {\n  document.documentElement.dataset.theme = mode;\n  const button = document.querySelector('#theme-toggle');\n  if (button) {\n    button.innerHTML = mode === 'dark' ? '<span aria-hidden="true">☀</span>' : '<span aria-hidden="true">☾</span>';\n    button.setAttribute('aria-label', mode === 'dark' ? 'Включи светла тема' : 'Включи тъмна тема');\n  }\n  if (persist) localStorage.setItem(themeKey, mode);\n}\n\ndocument.querySelector('#theme-toggle')?.addEventListener('click', () => {\n  setSiteTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');\n});`;
+    return '';
+  }, [previewSource, previewDoc, value]);
 
   const diagnostics = useMemo(() => {
     const issues = [];
@@ -775,9 +790,10 @@ export default function VsCodeIde({
             {previewOpen && (
               <div className={`vsc-preview-pane ${detachedPreview ? 'detached' : ''}`}>
                 <div className="vsc-preview-bar">
-                  <span>LIVE PREVIEW</span>
+                  <span>{isSingleCss ? 'THEME STUDIO' : 'LIVE PREVIEW'}</span>
                   <div className="vsc-preview-devices">
-                    {[
+                    {isSingleCss && [['preview', 'Преглед'], ['html', 'HTML'], ['css', 'CSS'], ['js', 'JS']].map(([id, label]) => <button key={id} type="button" className={`vsc-preview-source-tab ${previewSource === id ? 'active' : ''}`} onClick={() => setPreviewSource(id)}>{label}</button>)}
+                    {previewSource === 'preview' && [
                       ['desktop', 'fa-desktop'],
                       ['tablet', 'fa-tablet-screen-button'],
                       ['mobile', 'fa-mobile-screen-button'],
@@ -791,23 +807,24 @@ export default function VsCodeIde({
                         <i className={`fa-solid ${icon}`} />
                       </button>
                     ))}
-                    <button
+                    {previewSource === 'preview' && <button
                       type="button"
                       className={detachedPreview ? 'active' : ''}
                       title={detachedPreview ? 'Закачи панела' : 'Разкачи панела (плаващ)'}
                       onClick={() => setDetachedPreview(!detachedPreview)}
                     >
                       <i className={`fa-solid fa-${detachedPreview ? 'compress' : 'up-right-and-down-left-from-center'}`} />
-                    </button>
+                    </button>}
+                    {previewSource !== 'preview' && <button type="button" title="Копирай изходния код" onClick={async () => { try { await navigator.clipboard.writeText(previewSourceText); } catch {} }}><i className="fa-regular fa-copy" /></button>}
                   </div>
                 </div>
                 <div className="vsc-preview-stage">
-                  <iframe
+                  {previewSource === 'preview' ? <iframe
                     title="VS Code Live Preview"
                     className={`vsc-preview-frame ${previewDevice}`}
                     sandbox="allow-same-origin"
                     srcDoc={previewDoc}
-                  />
+                  /> : <pre className={`vsc-preview-source vsc-source-${previewSource}`}><code>{previewSourceText}</code></pre>}
                 </div>
               </div>
             )}
