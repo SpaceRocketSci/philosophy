@@ -1,7 +1,31 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import Editor from '@monaco-editor/react';
+import Editor, { loader } from '@monaco-editor/react';
+import * as monaco from 'monaco-editor';
+import EditorWorker from '../../../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
+import CssWorker from '../../../node_modules/monaco-editor/esm/vs/language/css/css.worker.js?worker';
+import HtmlWorker from '../../../node_modules/monaco-editor/esm/vs/language/html/html.worker.js?worker';
+import JsonWorker from '../../../node_modules/monaco-editor/esm/vs/language/json/json.worker.js?worker';
+import TsWorker from '../../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js?worker';
 import { initVimMode } from 'monaco-vim';
 import { SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
+
+globalThis.MonacoEnvironment = {
+  getWorker(_workerId, label) {
+    if (label === 'json') return new JsonWorker();
+    if (label === 'css' || label === 'scss' || label === 'less') return new CssWorker();
+    if (label === 'html' || label === 'handlebars' || label === 'razor') return new HtmlWorker();
+    if (label === 'javascript' || label === 'typescript') return new TsWorker();
+    return new EditorWorker();
+  },
+};
+loader.config({ monaco });
+monaco.editor.defineTheme('philosophy-vs-dark-mono', {
+  base: 'vs-dark',
+  inherit: false,
+  semanticHighlighting: false,
+  rules: [{ token: '', foreground: 'D4D4D4' }],
+  colors: { 'editor.background': '#1E1E1E', 'editor.foreground': '#D4D4D4' },
+});
 
 export const DEFAULT_THEME_PREVIEW_HTML = `<header class="site-header"><div class="site-header-inner"><a class="site-brand" href="#"><span class="brand-glyph">φ</span><span>Философия<small style="display:block;color:var(--muted);font:11px var(--sans)">Текстове и идеи</small></span></a><nav id="site-nav"><a href="#" aria-current="page">Начало</a><a href="#">Теми</a><a href="#">За проекта</a></nav><button class="theme-toggle" data-preview-theme-toggle aria-label="Смени темата">☾</button></div></header><main id="site-content"><article><header class="article-header"><div class="article-eyebrow">Идеи · Философия</div><h1 class="article-title">Мисленето като път към свободата</h1><p class="article-summary">Кратко въведение, което показва заглавие, подзаглавие и типографията на избраната тема.</p></header><div class="article-body"><p>Философията започва с въпрос. Тя ни помага да подреждаме понятията, да проверяваме основанията си и да виждаме света от нова перспектива.</p><h2>Яснота и съмнение</h2><p>Добрата идея има нужда от спокойно пространство. Цветовете, разстоянията и шрифтовете трябва да помагат на читателя да следва мисълта.</p><blockquote>„Неизследваният живот не заслужава да бъде живян.“</blockquote><div class="preview-card"><h3>Картичка за съдържание</h3><p>Този блок показва граници, фон, сенки и оформление на вложено съдържание.</p><a class="preview-button" href="#">Примерен бутон</a></div><p>Това е още един параграф с <a href="#">примерна връзка</a>, списък с маркери и различни нива на контраст.</p><ul><li>Основен текст и акцент</li><li>Фон и повърхност на карта</li><li>Рамки и второстепенен текст</li></ul></div></article></main><footer class="site-footer"><div class="site-footer-inner"><span>φ Място за текстове и идеи.</span><span>Философия · Преглед на тема</span></div></footer>`;
 export const DEFAULT_THEME_PREVIEW_JS = `document.querySelector('[data-preview-theme-toggle]')?.addEventListener('click', () => {\n  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';\n  document.documentElement.dataset.theme = next;\n});`;
@@ -131,6 +155,7 @@ export default function VsCodeIde({
     monacoProvidersRef.current = [];
   }, []);
   const [wordWrap, setWordWrap] = useState('on');
+  const [syntaxHighlighting, setSyntaxHighlighting] = useState(() => localStorage.getItem('philosophy-ide-syntax-colors') !== 'false');
   const [zoomPct, setZoomPct] = useState(100);
   const [ctxMenu, setCtxMenu] = useState(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -755,6 +780,9 @@ export default function VsCodeIde({
                   <button type="button" title="Сгъни всички кодови секции" onClick={() => monacoEditorRef.current?.getAction('editor.foldAll')?.run()}>
                     <i className="fa-solid fa-compress" />
                   </button>
+                  <button type="button" className={syntaxHighlighting ? 'active' : ''} title={syntaxHighlighting ? 'Изключи оцветяването на синтаксиса' : 'Включи оцветяването на синтаксиса'} aria-label={syntaxHighlighting ? 'Изключи оцветяването на синтаксиса' : 'Включи оцветяването на синтаксиса'} aria-pressed={syntaxHighlighting} onClick={() => { const next = !syntaxHighlighting; setSyntaxHighlighting(next); localStorage.setItem('philosophy-ide-syntax-colors', String(next)); }}>
+                    <i className="fa-solid fa-palette" />
+                  </button>
                   <button
                     type="button"
                     onClick={() => downloadFile(activeFile, currentText)}
@@ -786,7 +814,7 @@ export default function VsCodeIde({
                   path={activeFile}
                   language={activeMeta.lang}
                   value={currentText}
-                  theme="vs-dark"
+                  theme={syntaxHighlighting ? 'vs-dark' : 'philosophy-vs-dark-mono'}
                   onChange={handleCodeChange}
                   onMount={(editor, monaco) => {
                     monacoEditorRef.current = editor;
