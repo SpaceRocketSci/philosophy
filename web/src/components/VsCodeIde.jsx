@@ -1,12 +1,16 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Editor, { loader } from '@monaco-editor/react';
-import * as monaco from 'monaco-editor';
+import * as monaco from 'monaco-editor/esm/vs/editor/editor.api';
+import '../../../node_modules/monaco-editor/esm/vs/languages/definitions/html/register.js';
+import '../../../node_modules/monaco-editor/esm/vs/languages/definitions/css/register.js';
+import '../../../node_modules/monaco-editor/esm/vs/languages/definitions/javascript/register.js';
 import EditorWorker from '../../../node_modules/monaco-editor/esm/vs/editor/editor.worker.js?worker';
 import CssWorker from '../../../node_modules/monaco-editor/esm/vs/language/css/css.worker.js?worker';
 import HtmlWorker from '../../../node_modules/monaco-editor/esm/vs/language/html/html.worker.js?worker';
 import JsonWorker from '../../../node_modules/monaco-editor/esm/vs/language/json/json.worker.js?worker';
 import TsWorker from '../../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js?worker';
 import { initVimMode } from 'monaco-vim';
+import { createKernel, MemoryFs } from 'unkernel/web';
 import { SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
 
 globalThis.MonacoEnvironment = {
@@ -101,6 +105,8 @@ export default function VsCodeIde({
   const isSingleCss = mode === 'theme';
   const isSingleHtml = mode === 'template';
   const monacoEditorRef = useRef(null);
+  const linuxRef = useRef({ vm: null, fs: new MemoryFs(), booting: null, shell: null, shellBooting: null });
+  const syncingLinuxRef = useRef(false);
   const monacoProvidersRef = useRef([]);
 
   const parsed = useMemo(() => splitHtmlAndCss(value), [value]);
@@ -169,7 +175,7 @@ export default function VsCodeIde({
     }
   });
   const [detachedPreview, setDetachedPreview] = useState(false);
-  const [termLines, setTermLines] = useState(['Philosophy CMS Terminal (v1.0) — напиши "help" за команди.']);
+  const [termLines, setTermLines] = useState(['Debian Linux терминал · работна папка /work']);
   const [termInput, setTermInput] = useState('');
 
   const isExtEnabled = (id) => extensions.find((e) => e.id === id)?.installed ?? true;
@@ -294,7 +300,7 @@ export default function VsCodeIde({
     URL.revokeObjectURL(url);
   }
 
-  function runTerminalCmd(e) {
+  async function runTerminalCmd(e) {
     e.preventDefault();
     const cmd = termInput.trim();
     if (!cmd) return;
@@ -303,16 +309,60 @@ export default function VsCodeIde({
       setTermLines([]);
       return;
     }
-    let out = `Командата "${cmd}" не е разпозната. Напиши "help".`;
-    if (cmd === 'help') out = 'Команди: help, ls, date, clear, status';
-    else if (cmd === 'ls') out = allFiles.map((f) => `${f.folder}/${f.name}`).join('  ');
-    else if (cmd === 'date') out = new Date().toLocaleString('bg-BG');
-    else if (cmd === 'status') out = `Активен файл: ${activeFile} | Разширения: ${extensions.filter((x) => x.installed).length}/${extensions.length}`;
-    setTermLines((prev) => [...prev, `$ ${cmd}`, out]);
+    setTermLines((prev) => [...prev, `user@philosophy:/work$ ${cmd}`]);
+    try {
+      let vm = linuxRef.current.vm;
+      if (!vm) {
+        linuxRef.current.booting ||= createKernel({ distro: new URL(`${import.meta.env.BASE_URL}terminal/debian.erofs`, document.baseURI), mounts: { '/work': linuxRef.current.fs }, memoryMiB: 1024 });
+        vm = await linuxRef.current.booting;
+        linuxRef.current.vm = vm;
+        linuxRef.current.booting = null;
+        setTermLines((prev) => [...prev, 'Debian стартира. IDE файловете са налични в /work.']);
+      }
+      if (!linuxRef.current.shell) {
+        linuxRef.current.shellBooting ||= vm.spawn(undefined, undefined, { cols: 100, rows: 24 });
+        const shell = await linuxRef.current.shellBooting;
+        linuxRef.current.shell = shell;
+        linuxRef.current.shellBooting = null;
+        const reader = shell.output.getReader();
+        const decoder = new TextDecoder();
+        (async () => {
+          try {
+            while (true) {
+              const { value: chunk, done } = await reader.read();
+              if (done) break;
+              const text = decoder.decode(chunk, { stream: true });
+              if (text) setTermLines((prev) => [...prev, ...text.replace(/\r/g, '').split('\n').filter(Boolean)]);
+            }
+          } catch (error) { setTermLines((prev) => [...prev, `Терминалът приключи: ${error.message}`]); }
+        })();
+        await shell.write('cd /work && clear\n');
+      }
+      await linuxRef.current.shell.write(`${cmd}\n`);
+    } catch (error) { setTermLines((prev) => [...prev, `Debian: ${error.message}`]); linuxRef.current.booting = null; linuxRef.current.shellBooting = null; }
   }
 
   const activeMeta = allFiles.find((f) => f.id === activeFile) || allFiles[0];
   const currentText = fileContents[activeFile] || '';
+  useEffect(() => {
+    syncingLinuxRef.current = true;
+    for (const [path, content] of Object.entries(fileContents)) {
+      linuxRef.current.fs.writeFile(`/${path.replace(/^\/+|\.\.\//g, '')}`, String(content));
+    }
+    queueMicrotask(() => { syncingLinuxRef.current = false; });
+  }, [fileContents]);
+  useEffect(() => linuxRef.current.fs.onChange(({ type: changeType, path }) => {
+    if (syncingLinuxRef.current || !['write', 'truncate', 'create'].includes(changeType)) return;
+    const name = path.replace(/^\//, '');
+    const text = linuxRef.current.fs.readText(path);
+    if (isSingleCss && name === 'theme.css') onChange(text);
+    else if (isSingleCss && name === 'preview.html') onThemeSourcesChange((current) => ({ ...current, html: text }));
+    else if (isSingleCss && name === 'preview.js') onThemeSourcesChange((current) => ({ ...current, js: text }));
+    else if (isSingleHtml && name === 'template.html') onChange(text);
+    else if (!isSingleCss && !isSingleHtml && name === 'page.html') onChange(combineHtmlAndCss(text, parsed.cssPart));
+    else if (!isSingleCss && !isSingleHtml && name === 'styles.css') onChange(combineHtmlAndCss(parsed.htmlPart, text));
+    else setExtraFiles((files) => files.map((file) => file.id === name ? { ...file, content: text } : file));
+  }), [isSingleCss, isSingleHtml, onChange, onThemeSourcesChange, parsed]);
   const wordCount = useMemo(() => (currentText.trim() ? currentText.trim().split(/\s+/).length : 0), [currentText]);
 
   const previewDoc = useMemo(() => {
