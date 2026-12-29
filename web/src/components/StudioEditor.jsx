@@ -114,6 +114,22 @@ function colorToHex(value, fallback = '#ffffff') {
   return rgb ? `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')}` : fallback;
 }
 
+function applyCanvasTheme(editor, siteTheme, themeCss, siteBackground) {
+  const frameDoc = editor?.Canvas?.getFrameEl()?.contentDocument;
+  if (!frameDoc?.head || !frameDoc.documentElement) return false;
+  frameDoc.documentElement.dataset.theme = siteTheme;
+  let themeStyle = frameDoc.getElementById('cms-site-theme-preview');
+  if (!themeStyle) {
+    themeStyle = frameDoc.createElement('style');
+    themeStyle.id = 'cms-site-theme-preview';
+    frameDoc.head.append(themeStyle);
+  }
+  themeStyle.textContent = `${SITE_THEME_PREVIEW_CSS}\n${SITE_SHELL_PREVIEW_CSS}\n${themeCss || ''}\nhtml,body{min-width:0;max-width:100%;overflow-x:hidden}body>*{max-width:100%}img,video,iframe{max-width:100%}`;
+  const canvasBackground = siteBackground?.[siteTheme];
+  if (/^#[0-9a-f]{6}$/i.test(canvasBackground || '')) frameDoc.documentElement.style.setProperty('--paper', canvasBackground);
+  return true;
+}
+
 export default function StudioEditor({ value, onChange, sidebarContent, pageTabLabel = 'Страница (WP)', fonts, siteTheme = 'light', themeCss = '', onSiteThemeChange, siteBackground = { light: '#faf8f3', dark: '#121519' }, onSiteBackgroundChange, onSaveSiteBackground, canChangeSiteBackground = true, collaboration }) {
   const hostRef = useRef(null);
   const editorRef = useRef(null);
@@ -284,7 +300,12 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
     const attachFrameEvents = () => {
       const frameEl = ed.Canvas.getFrameEl();
       const frameDoc = frameEl?.contentDocument;
-      if (!frameDoc) return;
+      if (!frameDoc?.head) {
+        requestAnimationFrame(() => {
+          if (editorRef.current === ed) attachFrameEvents();
+        });
+        return;
+      }
 
       if (frameDoc.documentElement.dataset.cmsCollabPointer !== 'true') {
         frameDoc.documentElement.dataset.cmsCollabPointer = 'true';
@@ -308,16 +329,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
         guideLayer.style.cssText = 'position:fixed;inset:0;z-index:2147483000;pointer-events:none;overflow:hidden';
         frameDoc.body.append(guideLayer);
       }
-      frameDoc.documentElement.dataset.theme = siteThemeRef.current;
-      let themeStyle = frameDoc.getElementById('cms-site-theme-preview');
-      if (!themeStyle) {
-        themeStyle = frameDoc.createElement('style');
-        themeStyle.id = 'cms-site-theme-preview';
-        frameDoc.head.append(themeStyle);
-      }
-      themeStyle.textContent = `${SITE_THEME_PREVIEW_CSS}\n${SITE_SHELL_PREVIEW_CSS}\n${themeCssRef.current || ''}`;
-      const canvasBackground = siteBackgroundRef.current?.[siteThemeRef.current];
-      if (/^#[0-9a-f]{6}$/i.test(canvasBackground || '')) frameDoc.documentElement.style.setProperty('--paper', canvasBackground);
+      applyCanvasTheme(ed, siteThemeRef.current, themeCssRef.current, siteBackgroundRef.current);
       let guideFrame = 0;
       const updateGuides = () => {
         cancelAnimationFrame(guideFrame);
@@ -549,15 +561,16 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
   }, [value]);
 
   useEffect(() => {
-    const frameDoc = editorRef.current?.Canvas.getFrameEl()?.contentDocument;
-    if (frameDoc) {
-      frameDoc.documentElement.dataset.theme = siteTheme;
-      let themeStyle = frameDoc.getElementById('cms-site-theme-preview');
-      if (!themeStyle) { themeStyle = frameDoc.createElement('style'); themeStyle.id = 'cms-site-theme-preview'; frameDoc.head.append(themeStyle); }
-      themeStyle.textContent = `${SITE_THEME_PREVIEW_CSS}\n${SITE_SHELL_PREVIEW_CSS}\n${themeCss || ''}`;
-      const canvasBackground = siteBackground?.[siteTheme];
-      if (/^#[0-9a-f]{6}$/i.test(canvasBackground || '')) frameDoc.documentElement.style.setProperty('--paper', canvasBackground);
-    }
+    const ed = editorRef.current;
+    if (!ed) return;
+    let attempts = 0;
+    let frame = 0;
+    const applyWhenReady = () => {
+      if (applyCanvasTheme(ed, siteTheme, themeCss, siteBackground) || attempts++ >= 12) return;
+      frame = requestAnimationFrame(applyWhenReady);
+    };
+    applyWhenReady();
+    return () => cancelAnimationFrame(frame);
   }, [siteTheme, siteBackground?.light, siteBackground?.dark, themeCss]);
 
   function insertHtml(htmlSnippet) {
