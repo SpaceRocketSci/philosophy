@@ -333,14 +333,36 @@ export default function VsCodeIde({
     try {
       let vm = linuxRef.current.vm;
       if (!vm) {
-        linuxRef.current.booting ||= createKernel({
-          distro: new URL(`${import.meta.env.BASE_URL}terminal/debian.erofs`, document.baseURI),
-          mounts: { '/work': linuxRef.current.fs },
-          net: fetchRoutes(wispBackend('wss://wisp.unkernel.dev:6680/'), {
-            'deb.debian.org': 'https://mirror.unkernel.dev/deb',
-          }),
-          memoryMiB: 1024,
-        });
+        linuxRef.current.booting ||= (async () => {
+          const imageUrl = new URL(`${import.meta.env.BASE_URL}terminal/debian.erofs`, document.baseURI);
+          setTermLines((prev) => [...prev, 'Изтеглям Debian образа за локалното стартиране…']);
+          const response = await fetch(imageUrl, { cache: 'force-cache' });
+          if (!response.ok) throw new Error(`Debian образът не се зареди (${response.status}).`);
+          const image = new Uint8Array(await response.arrayBuffer());
+          if (!image.byteLength || image.byteLength % 512 !== 0) throw new Error('Debian образът е непълен или невалиден.');
+          const imageDisk = {
+            size: image.byteLength,
+            readOnly: true,
+            flags: 1,
+            read(offset, views) {
+              let position = offset;
+              for (const view of views) {
+                const end = position + view.byteLength;
+                if (position < 0 || end > image.byteLength) throw new RangeError('Четенето излиза извън Debian образа.');
+                view.set(image.subarray(position, end));
+                position = end;
+              }
+            },
+          };
+          return createKernel({
+            distro: imageDisk,
+            mounts: { '/work': linuxRef.current.fs },
+            net: fetchRoutes(wispBackend('wss://wisp.unkernel.dev:6680/'), {
+              'deb.debian.org': 'https://mirror.unkernel.dev/deb',
+            }),
+            memoryMiB: 1024,
+          });
+        })();
         vm = await linuxRef.current.booting;
         linuxRef.current.vm = vm;
         linuxRef.current.booting = null;
