@@ -95,10 +95,11 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
 
   const draftRef = useRef(draft);
   const collaborationRef = useRef(null);
+  const pendingCollabFieldsRef = useRef(new Set());
   const dirtyRef = useRef(Boolean(initial.title && !initial._synced));
   const revisionRef = useRef(0);
 
-  function updateDraft(patch) {
+  function updateDraft(patch, fromCollaboration = false) {
     const next = { ...draftRef.current, ...patch };
     delete next._synced;
     draftRef.current = next;
@@ -106,6 +107,13 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
     dirtyRef.current = true;
     revisionRef.current++;
     setSaveState('Запазено локално');
+    if (!fromCollaboration) {
+      if (Object.hasOwn(patch, 'content')) collaborationRef.current?.applyLocal?.(patch.content);
+      ['title', 'slug', 'summary', 'template', 'sectionId', 'status'].forEach(key => {
+        if (Object.hasOwn(patch, key)) pendingCollabFieldsRef.current.add(key);
+      });
+      collaborationRef.current?.applyFields?.(patch);
+    }
     try {
       localStorage.setItem(localKey, JSON.stringify(next));
     } catch {
@@ -116,7 +124,6 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
 
   function updateContent(content) {
     updateDraft({ content });
-    collaborationRef.current?.applyLocal(content);
   }
 
   useEffect(() => {
@@ -132,6 +139,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
     let lastPresence = 0;
     const doc = new Y.Doc();
     const sharedHtml = doc.getText('page-html');
+    const sharedFields = doc.getMap('page-fields');
     const cacheKey = `cms-collab:${user.id}:${item.id}`;
     try { const cached = sessionStorage.getItem(cacheKey); if (cached) Y.applyUpdate(doc, decodeCollabUpdate(cached), 'local-cache'); } catch {}
 
@@ -172,7 +180,22 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
         try { sessionStorage.setItem(cacheKey, encodeCollabUpdate(Y.encodeStateAsUpdate(doc))); } catch {}
       }, 800);
     };
-    collaborationRef.current = { applyLocal, sendPresence };
+    const applyFields = fields => {
+      if (!synchronized) return;
+      const sharedKeys = ['title', 'slug', 'summary', 'template', 'sectionId', 'status'];
+      const changes = sharedKeys.filter(key => Object.hasOwn(fields, key) && sharedFields.get(key) !== fields[key]);
+      if (!changes.length) return;
+      doc.transact(() => changes.forEach(key => sharedFields.set(key, fields[key])), 'local-fields');
+      changes.forEach(key => pendingCollabFieldsRef.current.delete(key));
+    };
+    const applySharedFields = () => {
+      if (!sharedFields.size) return;
+      const fields = Object.fromEntries(sharedFields.entries());
+      const changes = Object.fromEntries(Object.entries(fields).filter(([key, value]) => draftRef.current[key] !== value));
+      if (Object.keys(changes).length) updateDraft(changes, true);
+    };
+    sharedFields.observe(applySharedFields);
+    collaborationRef.current = { applyLocal, applyFields, sendPresence };
 
     const connect = async () => {
       if (disposed || blocked) return;
@@ -203,6 +226,14 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
             ownConnectionId = message.connectionId || '';
             try { if (message.update) Y.applyUpdate(doc, decodeCollabUpdate(message.update), 'remote'); } catch { return; }
             synchronized = true;
+            if (sharedFields.size) {
+              const pendingFields = Object.fromEntries([...pendingCollabFieldsRef.current].map(key => [key, draftRef.current[key]]));
+              if (Object.keys(pendingFields).length) applyFields(pendingFields);
+              applySharedFields();
+            } else {
+              applyFields(draftRef.current);
+              pendingCollabFieldsRef.current.clear();
+            }
             if (!sharedHtml.length) {
               const seed = draftRef.current.content || '';
               if (seed && nextSocket.readyState === WebSocket.OPEN) nextSocket.send(JSON.stringify({ type: 'seed', content: seed }));
@@ -258,6 +289,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
       clearTimeout(cacheTimer);
       clearInterval(accessTimer);
       doc.off('update', onDocUpdate);
+      sharedFields.unobserve(applySharedFields);
       collaborationRef.current = null;
       if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
       doc.destroy();
@@ -473,10 +505,29 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
     catch { return {}; }
   }
 
-  function restoreVersion(version) {
+  async function restoreVersion(version) {
     if (!confirm('Да възстановя ли тази версия? Текущите незаписани промени ще бъдат заменени.')) return;
     const snapshot = versionSnapshot(version);
+    const restoringCloud = versionsTab === 'cloud';
+    if (restoringCloud) {
+      try {
+        await saveDraft();
+      } catch (error) {
+        setLocalError(`Не успях да архивирам текущото състояние преди възстановяване: ${error.message}`);
+        return;
+      }
+    }
     updateDraft({ title: snapshot.title || '', slug: snapshot.slug || '', summary: snapshot.summary || '', content: snapshot.content || '', template: snapshot.template || 'Default', sectionId: snapshot.sectionId ?? '', status: snapshot.status === true || snapshot.status === 'published' });
+    if (restoringCloud) {
+      try {
+        await saveDraft();
+        setVersionsOpen(false);
+        flash('Последната избрана облачна версия е възстановена и записана. Предишното състояние е архивирано.');
+      } catch (error) {
+        setLocalError(`Версията е заредена локално, но не се записа в облака: ${error.message}`);
+      }
+      return;
+    }
     setVersionsOpen(false);
     flash('Версията е възстановена в редактора. Натисни „Запази“, за да приложиш промените.');
   }
@@ -607,7 +658,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
 
       {templatePickerOpen && <div className="modal-backdrop template-picker-backdrop"><section className="modal template-picker-modal" role="dialog" aria-modal="true" aria-labelledby="template-picker-title"><header><div><h2 id="template-picker-title">Избери оформление</h2><p>Избери готова подредба и виж я веднага в прегледа. Текстът ти остава същият.</p></div><button type="button" className="icon-button" aria-label="Затвори" onClick={() => setTemplatePickerOpen(false)}>×</button></header><div className="template-picker-grid">{[{ id:'default', name:'Default', description:'Чисто оформление с фокус върху текста.' }, ...templates].map((template) => <article className={`template-picker-card ${draft.template === template.name ? 'selected' : ''}`} key={template.id}><iframe title={`Преглед: ${template.name === 'Default' ? 'Стандартно' : template.name}`} sandbox="" srcDoc={renderPagePreview({ draft:{ ...draft, template:template.name }, templates, siteName:siteConfig?.siteName, siteConfig, themeName, themeCss, siteTheme, siteBackground })} /><div className="template-picker-card-copy"><strong>{template.name === 'Default' ? 'Стандартно' : template.name}</strong><p>{template.description || (template.name === 'Default' ? 'Едноколонна статия с обичайни заглавия и текст.' : 'Готова структура с оформление от избраната тема.')}</p><button type="button" className={`btn btn-small ${draft.template === template.name ? 'btn-primary' : 'btn-light'}`} onClick={() => applyTemplate(template.name)}>{draft.template === template.name ? 'Избрано · прегледай' : 'Използвай оформление'}</button></div></article>)}</div></section></div>}
 
-      {versionsOpen && <div className="modal-backdrop version-history-backdrop"><section className="modal version-history-modal"><header><div><h2>История на версиите</h2><p>Локалните версии са за тази сесия. Облачните се пазят в CMS и са достъпни за редакторите с достъп до страницата.</p></div><button type="button" className="icon-button" aria-label="Затвори" onClick={() => setVersionsOpen(false)}>×</button></header><nav className="version-history-tabs"><button type="button" className={versionsTab === 'local' ? 'active' : ''} onClick={() => setVersionsTab('local')}>Текуща сесия · {localVersions.length}</button><button type="button" className={versionsTab === 'cloud' ? 'active' : ''} onClick={() => setVersionsTab('cloud')}>Облак · {cloudVersions.length}</button></nav>{versionsLoading && versionsTab === 'cloud' ? <p className="version-history-empty">Зареждане на облачните версии…</p> : <div className="version-history-list">{(versionsTab === 'local' ? localVersions : cloudVersions).length ? (versionsTab === 'local' ? localVersions : cloudVersions).map((version) => <article className="version-history-item" key={`${versionsTab}-${version.id}`}><div><strong>{versionSnapshot(version).title || version.page_title || 'Без заглавие'}</strong><small>{new Date(version.created_at).toLocaleString('bg-BG')} · {version.author || user.name} · {version.source === 'saved' ? 'записана версия' : versionsTab === 'local' ? 'локална версия' : 'облачна чернова'}</small><p>{versionSnapshot(version).content ? versionSnapshot(version).content.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 180) : 'Празно съдържание'}</p></div><button type="button" className="btn btn-light btn-small" onClick={() => restoreVersion(version)}>Възстанови</button></article>) : <p className="version-history-empty">Няма архивирани версии.</p>}</div>}</section></div>}
+      {versionsOpen && <div className="modal-backdrop version-history-backdrop"><section className="modal version-history-modal"><header><div><h2>История на версиите</h2><p>Локалните версии са за тази сесия. Облачните се пазят в CMS и са достъпни за редакторите с достъп до страницата.</p></div><button type="button" className="icon-button" aria-label="Затвори" onClick={() => setVersionsOpen(false)}>×</button></header><nav className="version-history-tabs"><button type="button" className={versionsTab === 'local' ? 'active' : ''} onClick={() => setVersionsTab('local')}>Текуща сесия · {localVersions.length}</button><button type="button" className={versionsTab === 'cloud' ? 'active' : ''} onClick={() => setVersionsTab('cloud')}>Облак · {cloudVersions.length}</button></nav>{versionsTab === 'cloud' && cloudVersions.length > 0 && <button type="button" className="btn btn-light btn-small" onClick={() => restoreVersion(cloudVersions[0])}>Възстанови последната облачна промяна</button>}{versionsLoading && versionsTab === 'cloud' ? <p className="version-history-empty">Зареждане на облачните версии…</p> : <div className="version-history-list">{(versionsTab === 'local' ? localVersions : cloudVersions).length ? (versionsTab === 'local' ? localVersions : cloudVersions).map((version) => <article className="version-history-item" key={`${versionsTab}-${version.id}`}><div><strong>{versionSnapshot(version).title || version.page_title || 'Без заглавие'}</strong><small>{new Date(version.created_at).toLocaleString('bg-BG')} · {version.author || user.name} · {version.source === 'saved' ? 'записана версия' : versionsTab === 'local' ? 'локална версия' : 'облачна чернова'}</small><p>{versionSnapshot(version).content ? versionSnapshot(version).content.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 180) : 'Празно съдържание'}</p></div><button type="button" className="btn btn-light btn-small" onClick={() => restoreVersion(version)}>Възстанови</button></article>) : <p className="version-history-empty">Няма архивирани версии.</p>}</div>}</section></div>}
 
       {/* Workspace Body */}
       <div className="cms-studio-body">
