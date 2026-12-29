@@ -389,7 +389,10 @@ export default function VsCodeIde({
               if (!text) continue;
               const completed = [];
               for (const char of text) {
-                if (char === '\r') terminalLineRef.current = '';
+                if (char === '\r') {
+                  if (terminalLineRef.current) completed.push(terminalLineRef.current);
+                  terminalLineRef.current = '';
+                }
                 else if (char === '\n') {
                   if (terminalLineRef.current) completed.push(terminalLineRef.current);
                   terminalLineRef.current = '';
