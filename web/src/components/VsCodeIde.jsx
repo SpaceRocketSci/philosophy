@@ -11,6 +11,7 @@ import JsonWorker from '../../../node_modules/monaco-editor/esm/vs/language/json
 import TsWorker from '../../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js?worker';
 import { initVimMode } from 'monaco-vim';
 import { createKernel, fetchRoutes, MemoryFs, wispBackend } from 'unkernel/web';
+import { API } from '../api.js';
 import { SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
 
 globalThis.MonacoEnvironment = {
@@ -359,7 +360,7 @@ export default function VsCodeIde({
             distro: imageDisk,
             mounts: { '/work': linuxRef.current.fs },
             net: fetchRoutes(wispBackend('wss://wisp.unkernel.dev:6680/'), {
-              'deb.debian.org': 'https://mirror.unkernel.dev/deb',
+              'deb.debian.org': `${API || 'https://philosophy-cms-api.mamanamiki.workers.dev'}/api/debian-mirror`,
             }),
             memoryMiB: 1024,
           });

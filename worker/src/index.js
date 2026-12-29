@@ -55,9 +55,13 @@ const b64 = bytes => { let binary=''; for(let i=0;i<bytes.length;i+=0x8000) bina
 
 function cors(response, origin, allowed) {
   const headers = new Headers(response.headers);
-  if (origin && origin === allowed) { headers.set('Access-Control-Allow-Origin', origin); headers.set('Vary', 'Origin'); }
-  headers.set('Access-Control-Allow-Headers', 'Authorization,Content-Type');
-  headers.set('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+  if (origin && origin === allowed) {
+    headers.set('Access-Control-Allow-Origin', origin);
+    headers.set('Access-Control-Expose-Headers', 'Accept-Ranges,Content-Length,Content-Range,Content-Type,ETag,Last-Modified');
+    headers.set('Vary', 'Origin');
+  }
+  headers.set('Access-Control-Allow-Headers', 'Authorization,Content-Type,If-Modified-Since,If-None-Match,If-Range,Range');
+  headers.set('Access-Control-Allow-Methods', 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS');
   headers.set('Access-Control-Max-Age', '86400');
   return new Response(response.body, { status: response.status, headers });
 }
@@ -616,6 +620,30 @@ export default {
     const origin=request.headers.get('origin');
     if(origin&&origin!==env.CMS_ORIGIN)return reply({error:'Origin is not allowed.'},403);
     if(request.method==='OPTIONS')return cors(new Response(null,{status:204}),origin,env.CMS_ORIGIN);
+    const requestUrl=new URL(request.url);
+    const mirrorPrefix='/api/debian-mirror';
+    if(requestUrl.pathname===mirrorPrefix||requestUrl.pathname.startsWith(`${mirrorPrefix}/`)){
+      if(request.method!=='GET'&&request.method!=='HEAD')return cors(reply({error:'Методът не е разрешен.'},405),origin,env.CMS_ORIGIN);
+      const archivePath=requestUrl.pathname.slice(mirrorPrefix.length);
+      if(!/^\/debian(?:-security)?\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*$/.test(archivePath)||archivePath.includes('..'))return cors(reply({error:'Невалиден Debian mirror път.'},400),origin,env.CMS_ORIGIN);
+      const headers=new Headers();
+      for(const name of ['range','if-range','if-modified-since','if-none-match']){
+        const value=request.headers.get(name);
+        if(value)headers.set(name,value);
+      }
+      headers.set('accept-encoding','identity');
+      try{
+        const upstream=await fetch(`https://deb.debian.org${archivePath}${requestUrl.search}`,{method:request.method,headers,redirect:'follow'});
+        const responseHeaders=new Headers();
+        for(const name of ['accept-ranges','content-length','content-range','content-type','etag','last-modified']){
+          const value=upstream.headers.get(name);
+          if(value)responseHeaders.set(name,value);
+        }
+        return cors(new Response(upstream.body,{status:upstream.status,statusText:upstream.statusText,headers:responseHeaders}),origin,env.CMS_ORIGIN);
+      }catch(error){
+        return cors(reply({error:`Debian mirror заявката не успя: ${error?.message||'network error'}`},502),origin,env.CMS_ORIGIN);
+      }
+    }
     const collaborationMatch=new URL(request.url).pathname.match(/^\/collab\/pages\/(\d+)$/);
     if(collaborationMatch){
       if(request.headers.get('Upgrade')?.toLowerCase()!=='websocket')return cors(reply({error:'Едновременната редакция изисква WebSocket връзка.'},426),origin,env.CMS_ORIGIN);
