@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -26,10 +26,25 @@ jobs:
           ref: main
           path: main-source
 
+      - name: Create testing branch when missing
+        id: ensure-testing
+        run: |
+          if git -C main-source ls-remote --exit-code --heads origin refs/heads/testing >/dev/null 2>&1; then
+            echo "created=false" >> "$GITHUB_OUTPUT"
+          else
+            if git -C main-source push origin HEAD:refs/heads/testing; then
+              echo "created=true" >> "$GITHUB_OUTPUT"
+            elif git -C main-source ls-remote --exit-code --heads origin refs/heads/testing >/dev/null 2>&1; then
+              echo "created=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "Could not create testing branch from main." >&2
+              exit 1
+            fi
+          fi
+
       - name: Checkout testing branch
         id: checkout-testing
         uses: actions/checkout@v4
-        continue-on-error: true
         with:
           ref: testing
           path: testing-source
@@ -44,9 +59,7 @@ jobs:
         id: versions
         run: |
           echo "main=$(git -C main-source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          if [ -d testing-source/.git ]; then
-            echo "testing=$(git -C testing-source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          fi
+          echo "testing=$(git -C testing-source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Install production dependencies
         run: npm ci --prefix main-source
@@ -61,11 +74,9 @@ jobs:
           npm run build --prefix main-source
 
       - name: Install testing dependencies
-        if: steps.checkout-testing.outcome == 'success'
         run: npm ci --prefix testing-source
 
       - name: Stamp and build testing site at /testing
-        if: steps.checkout-testing.outcome == 'success'
         env:
           VITE_BUILD_VERSION: ${{ steps.versions.outputs.testing }}
         run: |

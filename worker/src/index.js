@@ -222,23 +222,12 @@ export async function handle(request, env, actorOverride = null) {
     return null;
   };
   const requestedAction=actionFor();if(requestedAction&&!await permitted(requestedAction))return reply({error:'Това действие е изключено в индивидуалните права на профила или екипа.'},403);
-  if((path==='/deploy/testing-branch'||path==='/deploy/promote-testing')&&request.method==='POST'){
+  if(path==='/deploy/promote-testing'&&request.method==='POST'){
     if(user.role!=='owner')return reply({error:'Само собственикът може да управлява публикуването.'},403);
     const [repoOwner,repoName]=String(env.GITHUB_REPOSITORY||'').split('/');
     if(!env.GITHUB_TOKEN||!repoOwner||!repoName)return reply({error:'Липсва GitHub token или настройка на repository.'},503);
     const endpoint=`https://api.github.com/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}`;
     const headers={Authorization:`Bearer ${env.GITHUB_TOKEN}`,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json','User-Agent':'philosophy-cms-worker'};
-    if(path==='/deploy/testing-branch'){
-      const current=await fetch(`${endpoint}/git/ref/heads/testing`,{headers});
-      if(current.ok)return reply({ok:true,exists:true,message:'Тестовият клон вече съществува.'});
-      if(current.status!==404)return reply({error:`GitHub не успя да провери клона testing (HTTP ${current.status}).`},502);
-      const base=await fetch(`${endpoint}/git/ref/heads/${encodeURIComponent(env.GITHUB_BRANCH||'main')}`,{headers});
-      if(!base.ok)return reply({error:`GitHub не намери основния клон (HTTP ${base.status}).`},502);
-      const ref=await base.json(),created=await fetch(`${endpoint}/git/refs`,{method:'POST',headers,body:JSON.stringify({ref:'refs/heads/testing',sha:ref.object.sha})});
-      const result=await created.json().catch(()=>({}));
-      if(!created.ok)return reply({error:result.message||`Тестовият клон не беше създаден (HTTP ${created.status}).`},502);
-      return reply({ok:true,created:true,message:'Създаден е testing клон от последната основна версия.'});
-    }
     const base=env.GITHUB_BRANCH||'main';
     const merged=await fetch(`${endpoint}/merges`,{method:'POST',headers,body:JSON.stringify({base,head:'testing',commit_message:'Promote tested CMS changes'})});
     if(merged.status===204)return reply({ok:true,alreadyCurrent:true,message:'Няма нови промени за прехвърляне.'});

@@ -926,13 +926,6 @@ function SettingsPanel({ flash, canConfigure, config, onConfig }) {
     }
   }
 
-  async function createTestingBranch() {
-    setDeployBusy(true);
-    try { const result = await api('/deploy/testing-branch', { method:'POST' }); flash(result.message || 'Тестовият клон е готов.'); }
-    catch (error) { flash(error.message); }
-    finally { setDeployBusy(false); }
-  }
-
   async function promoteTesting() {
     if (!confirm('Да прехвърля ли промените от testing към основния клон? Това ще задейства публикуването на нормалния сайт.')) return;
     setDeployBusy(true);
@@ -1003,7 +996,7 @@ function SettingsPanel({ flash, canConfigure, config, onConfig }) {
         )}
         {canConfigure && <button className="btn btn-primary">Запази промените</button>}
       </form>
-      {canConfigure && <section className="panel deploy-settings"><h3>Тестова версия</h3><p>Клонът <strong>testing</strong> се публикува под основния сайт на <code>/testing</code>. Това е отделна версия на интерфейса в същия GitHub Pages сайт и използва съществуващия CMS сървър, база и съдържание.</p><p className="deploy-shared-api-note">Промените в данните и съдържанието са общи за двата адреса. Само собственикът може да прехвърли кода от testing към основния клон; действието задейства нормалното публикуване.</p><div className="row-actions"><button type="button" className="btn btn-light" disabled={deployBusy} onClick={createTestingBranch}><i className="fa-solid fa-code-branch" /> Създай testing клон</button><button type="button" className="btn btn-primary" disabled={deployBusy} onClick={promoteTesting}><i className="fa-solid fa-arrow-up-from-bracket" /> Прехвърли testing към основния</button><a className="btn btn-light" href={new URL('testing/', document.baseURI).href} target="_blank" rel="noreferrer">Отвори /testing</a></div></section>}
+      {canConfigure && <section className="panel deploy-settings"><h3>Тестова версия</h3><p>Клонът <strong>testing</strong> се публикува под основния сайт на <code>/testing</code>. При първото публикуване към <code>main</code> GitHub Actions го създава автоматично; след това промените в него се публикуват на тестовия адрес.</p><p className="deploy-shared-api-note">Промените в данните и съдържанието са общи за двата адреса. Само собственикът може да прехвърли кода от testing към основния клон; действието задейства нормалното публикуване.</p><div className="row-actions"><button type="button" className="btn btn-primary" disabled={deployBusy} onClick={promoteTesting}><i className="fa-solid fa-arrow-up-from-bracket" /> Прехвърли testing към основния</button><a className="btn btn-light" href={new URL('testing/', document.baseURI).href} target="_blank" rel="noreferrer">Отвори /testing</a></div></section>}
     </>
   );
 }
