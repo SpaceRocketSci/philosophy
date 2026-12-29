@@ -107,6 +107,7 @@ export default function VsCodeIde({
   const monacoEditorRef = useRef(null);
   const linuxRef = useRef({ vm: null, fs: new MemoryFs(), booting: null, shell: null, shellBooting: null });
   const terminalLineRef = useRef('');
+  const terminalPartialDisplayedRef = useRef(false);
   const syncingLinuxRef = useRef(false);
   const monacoProvidersRef = useRef([]);
 
@@ -394,7 +395,17 @@ export default function VsCodeIde({
                   terminalLineRef.current = '';
                 } else terminalLineRef.current += char;
               }
-              if (completed.length) setTermLines((prev) => [...prev, ...completed]);
+              if (completed.length || terminalLineRef.current || terminalPartialDisplayedRef.current) {
+                const hadPartial = terminalPartialDisplayedRef.current;
+                const currentLine = terminalLineRef.current;
+                terminalPartialDisplayedRef.current = Boolean(currentLine);
+                setTermLines((prev) => {
+                  const base = hadPartial ? prev.slice(0, -1) : prev;
+                  const next = [...base, ...completed];
+                  if (currentLine) next.push(currentLine);
+                  return next.slice(-500);
+                });
+              }
             }
           } catch (error) { setTermLines((prev) => [...prev, `Терминалът приключи: ${error.message}`]); }
         })();
