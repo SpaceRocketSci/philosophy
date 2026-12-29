@@ -1043,14 +1043,21 @@ export default function VsCodeIde({
                         {l}
                       </div>
                     ))}
-                    <form onSubmit={runTerminalCmd} className="vsc-term-form">
+                    <div className="vsc-term-form">
                       <span>$</span>
                       <input
                         value={termInput}
                         onChange={(e) => setTermInput(e.target.value)}
-                        placeholder="Напиши команда (help, ls, status, clear)..."
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            runTerminalCmd(e);
+                          }
+                        }}
+                        placeholder="Напиши Debian команда..."
                       />
-                    </form>
+                    </div>
                   </div>
                 )}
               </div>
