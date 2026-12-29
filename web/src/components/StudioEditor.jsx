@@ -319,7 +319,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
     ed.runCommand('sw-visibility');
 
     const sync = () => {
-      const css = ed.getCss();
+      const css = ed.getCss({ avoidProtected: true });
       const bodyHtml = ed.getHtml();
       const next = css ? `<style data-cms-style>${css}</style>${bodyHtml}` : bodyHtml;
       lastAppliedValueRef.current = next;
@@ -343,12 +343,18 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
     const attachFrameEvents = () => {
       const frameEl = ed.Canvas.getFrameEl();
       const frameDoc = frameEl?.contentDocument;
-      if (!frameDoc?.head) {
+      if (!frameDoc?.head || !frameDoc?.body || !frameDoc.documentElement) {
         requestAnimationFrame(() => {
           if (editorRef.current === ed) attachFrameEvents();
         });
         return;
       }
+
+      if (frameDoc.documentElement.dataset.cmsFrameEvents === 'true') {
+        applyCanvasTheme(ed, siteThemeRef.current, themeCssRef.current, siteBackgroundRef.current, fontsRef.current);
+        return;
+      }
+      frameDoc.documentElement.dataset.cmsFrameEvents = 'true';
 
       if (frameDoc.documentElement.dataset.cmsCollabPointer !== 'true') {
         frameDoc.documentElement.dataset.cmsCollabPointer = 'true';
@@ -1075,7 +1081,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
                 </div>
               </div>
 
-              <div className={leftTab === 'layers' ? 'studio-gjs-layers' : 'studio-hidden'} />
+              <div className={`studio-gjs-layers ${leftTab === 'layers' ? '' : 'studio-hidden'}`} />
 
               <div className={leftTab === 'themes' ? 'studio-themes-list' : 'studio-hidden'}>
                 <div className="studio-section-title">Визуални теми</div>
