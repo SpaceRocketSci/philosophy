@@ -391,6 +391,14 @@ export async function handle(request, env, actorOverride = null) {
     const result=await run(env,'INSERT INTO conversations(name,type,created_by) VALUES(?,?,?)',name,type,user.id);
     return reply(await first(env,'SELECT id,name,type,created_at FROM conversations WHERE id=?',result.meta.last_row_id));
   }
+  const deleteConversation=path.match(/^\/chat\/conversations\/(\d+)$/);
+  if(deleteConversation&&request.method==='DELETE'){
+    if(user.role!=='owner')return reply({error:'Само собственикът може да изтрива чатове и форуми.'},403);
+    const conversation=await first(env,'SELECT id,name,type FROM conversations WHERE id=?',Number(deleteConversation[1]));
+    if(!conversation)return reply({error:'Разговорът не е намерен.'},404);
+    await run(env,'DELETE FROM conversations WHERE id=?',conversation.id);
+    return reply({ok:true});
+  }
   const conversationAccessMatchRoute=path.match(/^\/chat\/conversations\/(\d+)\/access$/);
   if(conversationAccessMatchRoute){
     if(!requireRole('owner','admin'))return reply({error:'Само собственик или администратор може да променя достъпа до канал.'},403);
