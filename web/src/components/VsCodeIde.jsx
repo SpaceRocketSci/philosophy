@@ -59,6 +59,68 @@ function detectLang(filename) {
   return 'html';
 }
 
+const ANSI_COLORS = ['#0c0c0c', '#c50f1f', '#13a10e', '#c19c00', '#0037da', '#881798', '#3a96dd', '#cccccc'];
+const ANSI_BRIGHT_COLORS = ['#767676', '#e74856', '#16c60c', '#f9f1a5', '#3b78ff', '#b4009e', '#61d6d6', '#f2f2f2'];
+
+function ansi256Color(value) {
+  const index = Number(value);
+  if (!Number.isFinite(index) || index < 0 || index > 255) return undefined;
+  if (index < 8) return ANSI_COLORS[index];
+  if (index < 16) return ANSI_BRIGHT_COLORS[index - 8];
+  if (index < 232) {
+    const levels = [0, 95, 135, 175, 215, 255];
+    const colorIndex = index - 16;
+    return `rgb(${levels[Math.floor(colorIndex / 36)]}, ${levels[Math.floor((colorIndex % 36) / 6)]}, ${levels[colorIndex % 6]})`;
+  }
+  const gray = 8 + (index - 232) * 10;
+  return `rgb(${gray}, ${gray}, ${gray})`;
+}
+
+function renderAnsiLine(line) {
+  const chunks = [];
+  const style = {};
+  const pattern = /\x1B\[([\d;]*)m/g;
+  let start = 0;
+  let match;
+  const saveText = (text) => {
+    if (text) chunks.push({ text, style: { ...style } });
+  };
+  while ((match = pattern.exec(line))) {
+    saveText(line.slice(start, match.index));
+    const codes = (match[1] || '0').split(';').map((code) => Number(code || 0));
+    for (let i = 0; i < codes.length; i += 1) {
+      const code = codes[i];
+      if (code === 0) { Object.keys(style).forEach((key) => delete style[key]); }
+      else if (code === 1) style.fontWeight = '700';
+      else if (code === 2) style.opacity = '0.72';
+      else if (code === 3) style.fontStyle = 'italic';
+      else if (code === 4) style.textDecoration = 'underline';
+      else if (code === 22) { delete style.fontWeight; delete style.opacity; }
+      else if (code === 23) delete style.fontStyle;
+      else if (code === 24) delete style.textDecoration;
+      else if (code === 39) delete style.color;
+      else if (code === 49) delete style.backgroundColor;
+      else if (code >= 30 && code <= 37) style.color = ANSI_COLORS[code - 30];
+      else if (code >= 90 && code <= 97) style.color = ANSI_BRIGHT_COLORS[code - 90];
+      else if (code >= 40 && code <= 47) style.backgroundColor = ANSI_COLORS[code - 40];
+      else if (code >= 100 && code <= 107) style.backgroundColor = ANSI_BRIGHT_COLORS[code - 100];
+      else if ((code === 38 || code === 48) && codes[i + 1] === 5 && codes[i + 2] !== undefined) {
+        style[code === 38 ? 'color' : 'backgroundColor'] = ansi256Color(codes[i + 2]);
+        i += 2;
+      } else if ((code === 38 || code === 48) && codes[i + 1] === 2 && codes[i + 4] !== undefined) {
+        const [red, green, blue] = codes.slice(i + 2, i + 5).map((part) => Math.max(0, Math.min(255, part)));
+        style[code === 38 ? 'color' : 'backgroundColor'] = `rgb(${red}, ${green}, ${blue})`;
+        i += 4;
+      }
+    }
+    start = pattern.lastIndex;
+  }
+  saveText(line.slice(start));
+  return chunks.map((chunk, index) => Object.keys(chunk.style).length
+    ? <span key={index} style={chunk.style}>{chunk.text}</span>
+    : <React.Fragment key={index}>{chunk.text}</React.Fragment>);
+}
+
 const DEFAULT_EXTENSIONS = [
   { id: 'prettier', name: 'Prettier - Code formatter', publisher: 'esbenp', desc: 'Автоматично форматиране на HTML, CSS и JSON.', installed: true },
   { id: 'wordcount', name: 'Word Count & Stats', publisher: 'philosophy', desc: 'Показва броя думи и символи в Status Bar-а.', installed: true },
@@ -109,6 +171,7 @@ export default function VsCodeIde({
   const linuxRef = useRef({ vm: null, fs: new MemoryFs(), booting: null, shell: null, shellBooting: null });
   const terminalLineRef = useRef('');
   const terminalPartialDisplayedRef = useRef(false);
+  const terminalScrollRef = useRef(null);
   const syncingLinuxRef = useRef(false);
   const monacoProvidersRef = useRef([]);
 
@@ -185,6 +248,15 @@ export default function VsCodeIde({
   const [detachedPreview, setDetachedPreview] = useState(false);
   const [termLines, setTermLines] = useState(['Debian Linux терминал · работна папка /work']);
   const [termInput, setTermInput] = useState('');
+  const terminalCommandHistoryRef = useRef([]);
+  const terminalHistoryIndexRef = useRef(0);
+  const terminalHistoryDraftRef = useRef('');
+
+  useEffect(() => {
+    if (!panelOpen || panelTab !== 'terminal') return;
+    const viewport = terminalScrollRef.current;
+    if (viewport) viewport.scrollTop = viewport.scrollHeight;
+  }, [termLines, panelOpen, panelTab]);
 
   useEffect(() => {
     const move = (event) => {
@@ -326,6 +398,9 @@ export default function VsCodeIde({
     e.preventDefault();
     const cmd = termInput.trim();
     if (!cmd) return;
+    terminalCommandHistoryRef.current.push(cmd);
+    terminalHistoryIndexRef.current = terminalCommandHistoryRef.current.length;
+    terminalHistoryDraftRef.current = '';
     setTermInput('');
     if (cmd === 'clear') {
       setTermLines([]);
@@ -384,9 +459,9 @@ export default function VsCodeIde({
               if (done) break;
               const text = decoder.decode(chunk, { stream: true })
                 .replace(/\x1B\][^\x07]*(?:\x07|\x1B\\)/g, '')
-                .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '')
-                .replace(/\x1B[@-_]/g, '')
-                .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+                .replace(/\x1B\[(?![\d;]*m)[0-?]*[ -/]*[@-~]/g, '')
+                .replace(/\x1B(?!\[)[@-_]/g, '')
+                .replace(/[\x00-\x08\x0B\x0C\x0E-\x1A\x1C-\x1F\x7F]/g, '');
               if (!text) continue;
               const completed = [];
               for (const char of text) {
@@ -1096,7 +1171,7 @@ export default function VsCodeIde({
                   ×
                 </button>
               </div>
-              <div className="vsc-panel-body">
+              <div className="vsc-panel-body" ref={panelTab === 'terminal' ? terminalScrollRef : null}>
                 {panelTab === 'problems' &&
                   (diagnostics.length ? (
                     diagnostics.map((d, i) => (
@@ -1118,7 +1193,7 @@ export default function VsCodeIde({
                   <div className="vsc-terminal">
                     {termLines.map((l, i) => (
                       <div key={i} className="vsc-term-line">
-                        {l}
+                        {renderAnsiLine(l)}
                       </div>
                     ))}
                     <div className="vsc-term-form">
@@ -1131,6 +1206,23 @@ export default function VsCodeIde({
                             e.preventDefault();
                             e.stopPropagation();
                             runTerminalCmd(e);
+                          } else if (e.key === 'ArrowUp') {
+                            const history = terminalCommandHistoryRef.current;
+                            if (!history.length) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            if (terminalHistoryIndexRef.current >= history.length) terminalHistoryDraftRef.current = termInput;
+                            const nextIndex = Math.max(0, terminalHistoryIndexRef.current - 1);
+                            terminalHistoryIndexRef.current = nextIndex;
+                            setTermInput(history[nextIndex]);
+                          } else if (e.key === 'ArrowDown') {
+                            const history = terminalCommandHistoryRef.current;
+                            if (!history.length || terminalHistoryIndexRef.current >= history.length) return;
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const nextIndex = Math.min(history.length, terminalHistoryIndexRef.current + 1);
+                            terminalHistoryIndexRef.current = nextIndex;
+                            setTermInput(nextIndex === history.length ? terminalHistoryDraftRef.current : history[nextIndex]);
                           }
                         }}
                         placeholder="Напиши Debian команда..."
