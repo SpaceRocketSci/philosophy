@@ -10,7 +10,7 @@ import HtmlWorker from '../../../node_modules/monaco-editor/esm/vs/language/html
 import JsonWorker from '../../../node_modules/monaco-editor/esm/vs/language/json/json.worker.js?worker';
 import TsWorker from '../../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js?worker';
 import { initVimMode } from 'monaco-vim';
-import { createKernel, MemoryFs, wispBackend } from 'unkernel/web';
+import { createKernel, fetchRoutes, MemoryFs, wispBackend } from 'unkernel/web';
 import { SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
 
 globalThis.MonacoEnvironment = {
@@ -106,6 +106,7 @@ export default function VsCodeIde({
   const isSingleHtml = mode === 'template';
   const monacoEditorRef = useRef(null);
   const linuxRef = useRef({ vm: null, fs: new MemoryFs(), booting: null, shell: null, shellBooting: null });
+  const terminalLineRef = useRef('');
   const syncingLinuxRef = useRef(false);
   const monacoProvidersRef = useRef([]);
 
@@ -332,7 +333,14 @@ export default function VsCodeIde({
     try {
       let vm = linuxRef.current.vm;
       if (!vm) {
-        linuxRef.current.booting ||= createKernel({ distro: new URL(`${import.meta.env.BASE_URL}terminal/debian.erofs`, document.baseURI), mounts: { '/work': linuxRef.current.fs }, net: wispBackend('wss://wisp.unkernel.dev'), memoryMiB: 1024 });
+        linuxRef.current.booting ||= createKernel({
+          distro: new URL(`${import.meta.env.BASE_URL}terminal/debian.erofs`, document.baseURI),
+          mounts: { '/work': linuxRef.current.fs },
+          net: fetchRoutes(wispBackend('wss://wisp.unkernel.dev:6680/'), {
+            'deb.debian.org': 'https://mirror.unkernel.dev/deb',
+          }),
+          memoryMiB: 1024,
+        });
         vm = await linuxRef.current.booting;
         linuxRef.current.vm = vm;
         linuxRef.current.booting = null;
@@ -350,8 +358,21 @@ export default function VsCodeIde({
             while (true) {
               const { value: chunk, done } = await reader.read();
               if (done) break;
-              const text = decoder.decode(chunk, { stream: true });
-              if (text) setTermLines((prev) => [...prev, ...text.replace(/\r/g, '').split('\n').filter(Boolean)]);
+              const text = decoder.decode(chunk, { stream: true })
+                .replace(/\x1B\][^\x07]*(?:\x07|\x1B\\)/g, '')
+                .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '')
+                .replace(/\x1B[@-_]/g, '')
+                .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+              if (!text) continue;
+              const completed = [];
+              for (const char of text) {
+                if (char === '\r') terminalLineRef.current = '';
+                else if (char === '\n') {
+                  if (terminalLineRef.current) completed.push(terminalLineRef.current);
+                  terminalLineRef.current = '';
+                } else terminalLineRef.current += char;
+              }
+              if (completed.length) setTermLines((prev) => [...prev, ...completed]);
             }
           } catch (error) { setTermLines((prev) => [...prev, `Терминалът приключи: ${error.message}`]); }
         })();
