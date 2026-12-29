@@ -1656,4 +1656,21 @@ h2 { font: 700 28px var(--serif); letter-spacing: -0.8px; margin: 10px 0 8px; }
 .template-picker-card-copy p { min-height: 32px; margin: 0; color: var(--muted); font-size: 11px; line-height: 1.45; }
 .template-picker-card-copy .btn { justify-self: start; }
 @media (max-width: 600px) { .template-picker-modal { padding: 14px; } .template-picker-grid { grid-template-columns: 1fr; } .template-picker-card iframe { height: 190px; } }
+.cms-update-notice { position: fixed; z-index: 2100; top: 14px; right: 16px; display: flex; align-items: center; gap: 10px; max-width: min(520px, calc(100vw - 28px)); padding: 9px 10px 9px 14px; border: 1px solid var(--line); border-radius: 11px; background: var(--paper); color: var(--ink); box-shadow: 0 12px 36px rgba(0,0,0,.2); font-size: 12px; }
+.cms-update-notice span { display: flex; align-items: center; gap: 7px; }
+.cms-update-notice span i { color: var(--green); }
+.theme-site-panel { padding: 12px; color: var(--ed-ink); }
+.theme-site-panel h3 { margin: 0 0 8px; font-size: 13px; }
+.theme-site-panel p { color: var(--ed-muted); font-size: 11px; line-height: 1.5; }
+.theme-site-panel dl { display: grid; gap: 8px; margin: 12px 0; }
+.theme-site-panel dl > div { padding: 9px; border: 1px solid var(--ed-line); border-radius: 7px; background: var(--ed-panel); }
+.theme-site-panel dt { margin-bottom: 3px; color: var(--ed-muted); font-size: 10px; }
+.theme-site-panel dd { margin: 0; color: var(--ed-ink); font-size: 11px; overflow-wrap: anywhere; }
+.theme-site-note { padding: 9px; border-radius: 7px; background: var(--ed-bg); }
+.theme-single-mode { padding: 8px 10px; border-radius: 7px; background: var(--soft); color: var(--muted); font-size: 11px; }
+.deploy-settings { margin-top: 16px; }
+.deploy-settings h3 { margin-top: 0; }
+.deploy-settings code { padding: 2px 6px; border-radius: 5px; background: var(--soft); }
+.deploy-shared-api-note { padding: 10px 12px; border-left: 3px solid var(--amber, #c18a32); border-radius: 5px; background: var(--soft); color: var(--muted); font-size: 12px; line-height: 1.55; }
+.deploy-settings .row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 680px) { .conversation-panel.is-fullscreen { grid-template-columns: 1fr; grid-template-rows: 132px minmax(0, 1fr); height: 100dvh; } .conversation-panel.is-fullscreen .conversation-sidebar { border-right: 0; border-bottom: 1px solid var(--line); } .conversation-header { align-items: flex-start; } .conversation-header-actions { flex-wrap: wrap; } .conversation-header-actions .btn { padding-inline: 8px; } }

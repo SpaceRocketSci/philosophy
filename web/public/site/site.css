@@ -552,3 +552,6 @@ body {
     transition-duration: 0.01ms !important;
   }
 }
+.site-update-notice { position: fixed; z-index: 9999; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 12px; max-width: min(520px, calc(100vw - 28px)); padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper-elevated); color: var(--ink); box-shadow: var(--shadow-md); font: 500 13px var(--sans); }
+.site-update-notice button { border: 0; border-radius: 8px; padding: 8px 11px; background: var(--accent); color: var(--paper-elevated); font: 700 12px var(--sans); cursor: pointer; }
+.site-update-notice .site-update-dismiss { padding: 4px 7px; background: transparent; color: var(--muted); font-size: 19px; }

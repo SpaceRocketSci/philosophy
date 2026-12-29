@@ -104,9 +104,9 @@ function googleFontHref(family) {
 }
 
 const THEME_DOCS = {
-  overview: { title: 'Как работи темата', body: 'Темата е CSS, който се добавя към общия stylesheet на сайта. Използвай CSS променливите за цветовете и шрифтовете, за да се запазят светлият и тъмният режим. Прегледът вдясно се обновява при всяка промяна.' },
+  overview: { title: 'Как работи темата', body: 'Темата е CSS, който се добавя към общия stylesheet на сайта. Достатъчно е да зададеш една палитра в :root; тя ще се използва и в двата режима. Добави отделни стойности под :root[data-theme="dark"] само ако сайтът позволява светла и тъмна тема. Когато в Сайт билдър е изключено „Позволи на посетителите да сменят темата“, прегледът показва само избрания начален режим.' },
   html: { title: 'HTML класове', body: 'Класове на сайта: .site-header, .site-header-inner, .site-header-actions, .site-brand, .site-brand-copy, .site-brand-logo, .brand-glyph, .small, .site-nav-dropdown, .site-nav-dropdown-menu, .theme-toggle, .site-search-panel, .site-search-submit, .site-search-result, .site-search-hint, .site-skeleton, .skeleton-line, .w-40, .w-60, .w-80, .h-lg, .article-header, .article-eyebrow, .article-title, .article-summary, .article-body, .site-empty, .site-empty-glyph, .site-empty-btn, .template-site-logo, .site-footer, .site-footer-inner, .footer-brand и .footer-cms-link. ID куки за JS са #site-content, #site-nav, #site-tagline, #site-search-toggle, #site-search-results, #theme-toggle, #read-progress и #footer-copy. Съдържанието поддържа и семантични h2–h4, p, a, blockquote, ul/ol, table, pre и code.' },
-  css: { title: 'CSS токени и селектори', body: 'Токени: --paper (фон), --paper-elevated (повърхности), --ink (основен текст), --ink-soft (текст в статия), --muted (вторичен текст), --line (рамки), --accent (акцент), --accent-soft (мек акцент), --sage (зелен акцент), --serif, --display, --sans, --shadow-sm и --shadow-md. Светла палитра: #faf8f3, #ffffff, #1b1e1a, #40443d, #73766c, #e4e1d6, #9c4a31, #2e6650. Тъмна: #121519, #191d23, #eef1f5, #c5cbd4, #8e96a3, #282e37, #df9476, #58b891. За тъмните стойности ползвай :root[data-theme="dark"].' },
+  css: { title: 'CSS токени и селектори', body: 'Токени: --paper (фон), --paper-elevated (повърхности), --ink (основен текст), --ink-soft (текст в статия), --muted (вторичен текст), --line (рамки), --accent (акцент), --accent-soft (мек акцент), --sage (зелен акцент), --serif, --display, --sans, --shadow-sm и --shadow-md. Една палитра е достатъчна: задавай я в :root. За два режима задай допълнителни стойности в :root[data-theme="dark"]. Прегледът следва настройката за превключване в Сайт билдър.' },
   fonts: { title: 'Шрифтове', body: '--serif е за заглавия и цитати (Cormorant Garamond с Georgia fallback), --display е за показни заглавия (Manrope), а --sans е за навигация и основния текст (DM Sans). Пример: .article-title { font-family: var(--serif); }' },
   js: { title: 'JavaScript и теми', body: 'Темите се изпълняват като CSS и не добавят собствен JavaScript. Сайтът вече управлява режима чрез html[data-theme="light"|"dark"] и data-theme атрибута; бутонът #theme-toggle сменя режима. JS за навигация, търсене, лого и публикувано съдържание е в site.js. Не променяй тези механизми от CSS.' },
 };
@@ -131,6 +131,7 @@ function EntityPanel({ type, title, desc, flash, actor }) {
   const [editorMode, setEditorMode] = useState('visual');
   const [themeDocsOpen, setThemeDocsOpen] = useState(false);
   const [siteFonts, setSiteFonts] = useState(DEFAULT_SITE_FONTS);
+  const [themeSiteConfig, setThemeSiteConfig] = useState(null);
   const [themeEditorMode, setThemeEditorMode] = useState('code');
   const [themeSources, setThemeSources] = useState({ html: DEFAULT_THEME_PREVIEW_HTML, js: DEFAULT_THEME_PREVIEW_JS });
   const [previewTheme, setPreviewTheme] = useState('light');
@@ -142,6 +143,13 @@ function EntityPanel({ type, title, desc, flash, actor }) {
   useEffect(() => {
     if (type !== 'themes') return;
     api('/fonts').then((fonts) => setSiteFonts({ ...DEFAULT_SITE_FONTS, ...fonts })).catch(() => {});
+    api('/site-config').then((config) => {
+      setThemeSiteConfig(config);
+      if (config.themeSwitcher === false) {
+        const prefersDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+        setPreviewTheme(config.defaultTheme === 'dark' || (config.defaultTheme === 'system' && prefersDark) ? 'dark' : 'light');
+      }
+    }).catch(() => {});
   }, [type]);
 
   useEffect(() => {
@@ -197,6 +205,8 @@ function EntityPanel({ type, title, desc, flash, actor }) {
       flash(type === 'themes' ? 'Темата е изтрита.' : 'Шаблонът е изтрит.');
     } catch (error) { flash(error.message); }
   }
+
+  const themeSitePanel = <section className="theme-site-panel"><h3>Общи елементи на сайта</h3><p>Header, навигацията и footer са общи за всички страници. Тук виждаш настройките, които ще се използват с темата.</p><dl><div><dt>Име в header</dt><dd>{themeSiteConfig?.headerTagline || 'Име и лого от Сайт билдър'}</dd></div><div><dt>Навигация</dt><dd>{themeSiteConfig?.menu?.length ? `${themeSiteConfig.menu.filter(item => !item.parentId).length} основни връзки` : 'Автоматично от публикуваните страници'}</dd></div><div><dt>Footer</dt><dd>{themeSiteConfig?.footerText || 'Описание на сайта от настройките'}</dd></div><div><dt>Цветови режим</dt><dd>{themeSiteConfig?.themeSwitcher === false ? `Само ${previewTheme === 'dark' ? 'тъмната' : 'светлата'} тема` : 'Светла и тъмна тема'}</dd></div></dl><p className="theme-site-note">Промени логото, менюто и текста на header/footer в „Сайт билдър“. Цветовете и шрифтовете се управляват от тази тема.</p></section>;
 
   return (
     <>
@@ -271,13 +281,13 @@ function EntityPanel({ type, title, desc, flash, actor }) {
               </div>
               <div className="field">
                 <label>{type === 'themes' ? 'CSS стилове (VS Code IDE)' : 'HTML структура (VS Code IDE)'}</label>
-                {type === 'themes' && <div className="theme-studio-tools"><span><i className="fa-solid fa-eye" /> Редактируема HTML/CSS/JS страница и WYSIWYG</span><div className="theme-studio-actions"><div className="theme-preview-mode" role="group" aria-label="Режим на прегледа"><button type="button" className={previewTheme === 'light' ? 'active' : ''} onClick={() => setPreviewTheme('light')}><i className="fa-solid fa-sun" /> Светла</button><button type="button" className={previewTheme === 'dark' ? 'active' : ''} onClick={() => setPreviewTheme('dark')}><i className="fa-solid fa-moon" /> Тъмна</button></div><button type="button" className="btn btn-light btn-small" onClick={() => setThemeDocsOpen((open) => !open)}><i className="fa-regular fa-circle-question" /> {themeDocsOpen ? 'Скрий документацията' : 'Документация и справочник'}</button></div></div>}
+                {type === 'themes' && <div className="theme-studio-tools"><span><i className="fa-solid fa-eye" /> Редактируема HTML/CSS/JS страница и WYSIWYG</span><div className="theme-studio-actions">{themeSiteConfig?.themeSwitcher !== false && <div className="theme-preview-mode" role="group" aria-label="Режим на прегледа"><button type="button" className={previewTheme === 'light' ? 'active' : ''} onClick={() => setPreviewTheme('light')}><i className="fa-solid fa-sun" /> Светла</button><button type="button" className={previewTheme === 'dark' ? 'active' : ''} onClick={() => setPreviewTheme('dark')}><i className="fa-solid fa-moon" /> Тъмна</button></div>}{themeSiteConfig?.themeSwitcher === false && <small className="theme-single-mode">Преглед: само {previewTheme === 'dark' ? 'тъмна' : 'светла'} тема</small>}<button type="button" className="btn btn-light btn-small" onClick={() => setThemeDocsOpen((open) => !open)}><i className="fa-regular fa-circle-question" /> {themeDocsOpen ? 'Скрий документацията' : 'Документация и справочник'}</button></div></div>}
                 {type === 'themes' && themeDocsOpen && <ThemeDocs onInsert={(snippet) => setCode((current) => `${current}${current.trim() ? '\n\n' : ''}${snippet}`)} />}
                 {type === 'templates' && <p className="sub template-token-help">Шаблонът оформя една страница. Използвай {'{{title}}'}, {'{{summary}}'}, {'{{content}}'}, {'{{siteName}}'} и {'{{logo}}'}. Можеш да го редактираш визуално или с HTML/CSS.</p>}
                 {type === 'templates' && <div className="template-editor-modes"><button type="button" className={`btn btn-small ${editorMode === 'visual' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('visual')}><i className="fa-solid fa-wand-magic-sparkles" /> Визуално</button><button type="button" className={`btn btn-small ${editorMode === 'code' ? 'btn-primary' : 'btn-light'}`} onClick={() => setEditorMode('code')}><i className="fa-solid fa-code" /> HTML/CSS код</button></div>}
                 {type === 'themes' && <div className="template-editor-modes theme-editor-modes"><button type="button" className={`btn btn-small ${themeEditorMode === 'code' ? 'btn-primary' : 'btn-light'}`} onClick={() => setThemeEditorMode('code')}><i className="fa-solid fa-code" /> Код: CSS / HTML / JS</button><button type="button" className={`btn btn-small ${themeEditorMode === 'visual' ? 'btn-primary' : 'btn-light'}`} onClick={() => setThemeEditorMode('visual')}><i className="fa-solid fa-wand-magic-sparkles" /> WYSIWYG</button><small>HTML и JS настройват локалния preview; CSS се записва в темата.</small></div>}
                 {type === 'templates' && <div className="template-presets"><span>Готови оформления:</span>{TEMPLATE_PRESETS.map((preset) => <button key={preset.name} type="button" className="btn btn-light btn-small" onClick={(event) => { setCode(preset.markup); const form = event.currentTarget.closest('form'); if (form?.elements.name) form.elements.name.value = preset.name; if (form?.elements.description) form.elements.description.value = preset.description; }}><i className="fa-solid fa-wand-magic-sparkles" /> {preset.name}</button>)}</div>}
-                {type === 'templates' && editorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={code || DEFAULT_PAGE_TEMPLATE} onChange={setCode} siteTheme="light" /></div> : type === 'themes' && themeEditorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={`<style data-cms-style>${code || ''}</style>${themeSources.html || ''}`} onChange={(next) => { const match = next.match(/<style(?:\s+data-cms-style)?[^>]*>([\s\S]*?)<\/style>/i); const html = next.replace(/<style(?:\s+data-cms-style)?[^>]*>[\s\S]*?<\/style>/gi, '').trim(); setCode(match?.[1] || ''); setThemeSources((current) => ({ ...current, html })); }} siteTheme={previewTheme} onSiteThemeChange={setPreviewTheme} fonts={siteFonts.families} /></div> : <VsCodeIde mode={type === 'themes' ? 'theme' : 'template'} value={code} onChange={setCode} height="calc(100vh - 250px)" fontConfig={siteFonts} siteTheme={previewTheme} onSiteThemeChange={setPreviewTheme} themeSources={themeSources} onThemeSourcesChange={setThemeSources} />}
+                {type === 'templates' && editorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={code || DEFAULT_PAGE_TEMPLATE} onChange={setCode} siteTheme="light" /></div> : type === 'themes' && themeEditorMode === 'visual' ? <div className="template-visual-editor"><StudioEditor value={`<style data-cms-style>${code || ''}</style>${themeSources.html || ''}`} onChange={(next) => { const match = next.match(/<style(?:\s+data-cms-style)?[^>]*>([\s\S]*?)<\/style>/i); const html = next.replace(/<style(?:\s+data-cms-style)?[^>]*>[\s\S]*?<\/style>/gi, '').trim(); setCode(match?.[1] || ''); setThemeSources((current) => ({ ...current, html })); }} siteTheme={previewTheme} onSiteThemeChange={setPreviewTheme} fonts={siteFonts.families} sidebarContent={themeSitePanel} pageTabLabel="Сайт" /></div> : <VsCodeIde mode={type === 'themes' ? 'theme' : 'template'} value={code} onChange={setCode} height="calc(100vh - 250px)" fontConfig={siteFonts} siteTheme={previewTheme} onSiteThemeChange={setPreviewTheme} themeSources={themeSources} onThemeSourcesChange={setThemeSources} />}
                 <input type="hidden" name={type === 'themes' ? 'styles' : 'markup'} value={code} readOnly />
               </div>
               <div className="modal-actions">
@@ -892,6 +902,7 @@ function TeamsPanel({ flash, actor }) {
 
 function SettingsPanel({ flash, canConfigure, config, onConfig }) {
   const [form, setForm] = useState({});
+  const [deployBusy, setDeployBusy] = useState(false);
 
   useEffect(() => {
     api('/settings').then(setForm).catch((e) => flash(e.message));
@@ -913,6 +924,21 @@ function SettingsPanel({ flash, canConfigure, config, onConfig }) {
     } catch (err) {
       flash(err.message);
     }
+  }
+
+  async function createTestingBranch() {
+    setDeployBusy(true);
+    try { const result = await api('/deploy/testing-branch', { method:'POST' }); flash(result.message || 'Тестовият клон е готов.'); }
+    catch (error) { flash(error.message); }
+    finally { setDeployBusy(false); }
+  }
+
+  async function promoteTesting() {
+    if (!confirm('Да прехвърля ли промените от testing към основния клон? Това ще задейства публикуването на нормалния сайт.')) return;
+    setDeployBusy(true);
+    try { const result = await api('/deploy/promote-testing', { method:'POST' }); flash(result.message || 'Тестовите промени са прехвърлени.'); }
+    catch (error) { flash(error.message); }
+    finally { setDeployBusy(false); }
   }
 
   const labels = {
@@ -977,6 +1003,7 @@ function SettingsPanel({ flash, canConfigure, config, onConfig }) {
         )}
         {canConfigure && <button className="btn btn-primary">Запази промените</button>}
       </form>
+      {canConfigure && <section className="panel deploy-settings"><h3>Тестова версия</h3><p>Клонът <strong>testing</strong> се публикува под основния сайт на <code>/testing</code>. Това е отделна версия на интерфейса в същия GitHub Pages сайт и използва съществуващия CMS сървър, база и съдържание.</p><p className="deploy-shared-api-note">Промените в данните и съдържанието са общи за двата адреса. Само собственикът може да прехвърли кода от testing към основния клон; действието задейства нормалното публикуване.</p><div className="row-actions"><button type="button" className="btn btn-light" disabled={deployBusy} onClick={createTestingBranch}><i className="fa-solid fa-code-branch" /> Създай testing клон</button><button type="button" className="btn btn-primary" disabled={deployBusy} onClick={promoteTesting}><i className="fa-solid fa-arrow-up-from-bracket" /> Прехвърли testing към основния</button><a className="btn btn-light" href={new URL('testing/', document.baseURI).href} target="_blank" rel="noreferrer">Отвори /testing</a></div></section>}
     </>
   );
 }
@@ -1274,6 +1301,8 @@ export default function App() {
   const [user, setUser] = useState(null);
   const [view, setView] = useState('home');
   const [adminTheme, setAdminTheme] = useState(() => localStorage.getItem('cms-admin-theme') === 'dark' ? 'dark' : 'light');
+  const [siteUpdateAvailable, setSiteUpdateAvailable] = useState(false);
+  const [siteUpdateDismissed, setSiteUpdateDismissed] = useState(false);
   const [toast, setToast] = useState('');
   const [pages, setPages] = useState([]);
   const [reviews, setReviews] = useState([]);
@@ -1285,6 +1314,7 @@ export default function App() {
 
   const isAdmin = user && user.role !== 'editor';
   const isOwner = user?.role === 'owner';
+  const buildVersion = import.meta.env.VITE_BUILD_VERSION || '';
 
   const flash = (m) => {
     setToast(m);
@@ -1292,6 +1322,23 @@ export default function App() {
   };
 
   const loadPages = () => api('/pages').then(setPages).catch((e) => flash(e.message));
+
+  useEffect(() => {
+    if (!buildVersion) return undefined;
+    let active = true;
+    const check = async () => {
+      try {
+        const url = new URL(`${import.meta.env.BASE_URL}version.json`, document.baseURI);
+        url.searchParams.set('check', String(Date.now()));
+        const response = await fetch(url, { cache: 'no-store' });
+        if (!response.ok) return;
+        const latest = await response.json();
+        if (active && latest.buildId && latest.buildId !== buildVersion) setSiteUpdateAvailable(true);
+      } catch {}
+    };
+    check(); const timer = setInterval(check, 60000);
+    return () => { active = false; clearInterval(timer); };
+  }, [buildVersion]);
 
   function openEditor(page = null) {
     setModal('');
@@ -1555,6 +1602,7 @@ export default function App() {
 
   return (
     <div className="layout" data-admin-theme={adminTheme}>
+      {siteUpdateAvailable && !siteUpdateDismissed && <div className="cms-update-notice" role="status"><span><i className="fa-solid fa-circle-arrow-up" /> Има нова версия на сайта.</span><button type="button" className="btn btn-primary btn-small" onClick={() => window.location.reload()}>Обнови</button><button type="button" className="icon-button" aria-label="Скрий известието" onClick={() => setSiteUpdateDismissed(true)}>×</button></div>}
       <aside className="sidebar">
         <div className="brand">
           <span className="brand-mark">φ</span>Philosophy CMS

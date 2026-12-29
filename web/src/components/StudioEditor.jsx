@@ -114,7 +114,7 @@ function colorToHex(value, fallback = '#ffffff') {
   return rgb ? `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')}` : fallback;
 }
 
-export default function StudioEditor({ value, onChange, sidebarContent, fonts, siteTheme = 'light', themeCss = '', onSiteThemeChange, siteBackground = { light: '#faf8f3', dark: '#121519' }, onSiteBackgroundChange, onSaveSiteBackground, canChangeSiteBackground = true, collaboration }) {
+export default function StudioEditor({ value, onChange, sidebarContent, pageTabLabel = 'Страница (WP)', fonts, siteTheme = 'light', themeCss = '', onSiteThemeChange, siteBackground = { light: '#faf8f3', dark: '#121519' }, onSiteBackgroundChange, onSaveSiteBackground, canChangeSiteBackground = true, collaboration }) {
   const hostRef = useRef(null);
   const editorRef = useRef(null);
   const imageUploadRef = useRef(null);
@@ -1114,7 +1114,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
                   onClick={() => setRightTab('page')}
                 >
                   <i className="fa-solid fa-file-lines" />
-                  <span>Страница (WP)</span>
+                  <span>{pageTabLabel}</span>
                 </button>
           </nav>
 

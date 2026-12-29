@@ -222,6 +222,30 @@ export async function handle(request, env, actorOverride = null) {
     return null;
   };
   const requestedAction=actionFor();if(requestedAction&&!await permitted(requestedAction))return reply({error:'Това действие е изключено в индивидуалните права на профила или екипа.'},403);
+  if((path==='/deploy/testing-branch'||path==='/deploy/promote-testing')&&request.method==='POST'){
+    if(user.role!=='owner')return reply({error:'Само собственикът може да управлява публикуването.'},403);
+    const [repoOwner,repoName]=String(env.GITHUB_REPOSITORY||'').split('/');
+    if(!env.GITHUB_TOKEN||!repoOwner||!repoName)return reply({error:'Липсва GitHub token или настройка на repository.'},503);
+    const endpoint=`https://api.github.com/repos/${encodeURIComponent(repoOwner)}/${encodeURIComponent(repoName)}`;
+    const headers={Authorization:`Bearer ${env.GITHUB_TOKEN}`,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json','User-Agent':'philosophy-cms-worker'};
+    if(path==='/deploy/testing-branch'){
+      const current=await fetch(`${endpoint}/git/ref/heads/testing`,{headers});
+      if(current.ok)return reply({ok:true,exists:true,message:'Тестовият клон вече съществува.'});
+      if(current.status!==404)return reply({error:`GitHub не успя да провери клона testing (HTTP ${current.status}).`},502);
+      const base=await fetch(`${endpoint}/git/ref/heads/${encodeURIComponent(env.GITHUB_BRANCH||'main')}`,{headers});
+      if(!base.ok)return reply({error:`GitHub не намери основния клон (HTTP ${base.status}).`},502);
+      const ref=await base.json(),created=await fetch(`${endpoint}/git/refs`,{method:'POST',headers,body:JSON.stringify({ref:'refs/heads/testing',sha:ref.object.sha})});
+      const result=await created.json().catch(()=>({}));
+      if(!created.ok)return reply({error:result.message||`Тестовият клон не беше създаден (HTTP ${created.status}).`},502);
+      return reply({ok:true,created:true,message:'Създаден е testing клон от последната основна версия.'});
+    }
+    const base=env.GITHUB_BRANCH||'main';
+    const merged=await fetch(`${endpoint}/merges`,{method:'POST',headers,body:JSON.stringify({base,head:'testing',commit_message:'Promote tested CMS changes'})});
+    if(merged.status===204)return reply({ok:true,alreadyCurrent:true,message:'Няма нови промени за прехвърляне.'});
+    const result=await merged.json().catch(()=>({}));
+    if(!merged.ok)return reply({error:result.message||`GitHub отказа прехвърлянето (HTTP ${merged.status}).`},merged.status===409?409:502);
+    return reply({ok:true,sha:result.sha,message:'Тестовите промени са прехвърлени към основната версия.'});
+  }
   const teamPageAccess=async pageId=>first(env,`SELECT tp.can_view,tp.can_edit,tp.can_comment FROM team_pages tp JOIN team_members tm ON tm.team_id=tp.team_id WHERE tp.page_id=? AND tm.user_id=? AND tp.can_view=1 LIMIT 1`,pageId,user.id);
   const teamSectionAccess=async sectionId=>sectionId?first(env,`SELECT ts.can_view,ts.can_edit,ts.can_comment FROM team_sections ts JOIN team_members tm ON tm.team_id=ts.team_id WHERE ts.section_id=? AND tm.user_id=? AND ts.can_view=1 LIMIT 1`,sectionId,user.id):null;
   const canViewPage=async page=>{if(user.role==='owner')return true;if(userPermissions.restrictPages&&!(userPermissions.visiblePageIds||[]).includes(page.id))return false;if(user.role==='admin'||page.author_id===user.id)return true;return Boolean(await teamPageAccess(page.id)||await teamSectionAccess(page.section_id))};

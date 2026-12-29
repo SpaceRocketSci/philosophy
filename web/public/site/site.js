@@ -2,6 +2,28 @@ const themeKey = 'philosophy-site-theme';
 let siteThemeSwitcherEnabled = true;
 let activeSiteConfig = { siteBackgroundLight: '#faf8f3', siteBackgroundDark: '#121519' };
 
+const currentSiteBuild = document.documentElement.dataset.buildVersion;
+async function checkForSiteUpdate() {
+  if (!currentSiteBuild || currentSiteBuild === '__SITE_BUILD_VERSION__') return;
+  try {
+    const versionUrl = new URL('../version.json', window.location.href);
+    versionUrl.searchParams.set('check', String(Date.now()));
+    const response = await fetch(versionUrl, { cache: 'no-store' });
+    if (!response.ok) return;
+    const version = await response.json();
+    if (!version.buildId || version.buildId === currentSiteBuild || document.querySelector('.site-update-notice')) return;
+    const notice = document.createElement('aside');
+    notice.className = 'site-update-notice';
+    notice.setAttribute('role', 'status');
+    notice.innerHTML = '<span>Има нова версия на сайта.</span><button type="button">Обнови</button><button type="button" class="site-update-dismiss" aria-label="Скрий известието">×</button>';
+    notice.querySelector('button:not(.site-update-dismiss)').addEventListener('click', () => window.location.reload());
+    notice.querySelector('.site-update-dismiss').addEventListener('click', () => notice.remove());
+    document.body.append(notice);
+  } catch {}
+}
+checkForSiteUpdate();
+setInterval(checkForSiteUpdate, 60000);
+
 function setSiteTheme(mode, persist = siteThemeSwitcherEnabled) {
   document.documentElement.dataset.theme = mode;
   const siteBackground = mode === 'dark' ? activeSiteConfig.siteBackgroundDark : activeSiteConfig.siteBackgroundLight;

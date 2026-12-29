@@ -1,8 +1,10 @@
-name: Build and publish Pages CMS
+name: Build production and testing Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, testing]
+  create:
+    branches: [testing]
   workflow_dispatch:
 
 permissions:
@@ -18,21 +20,72 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout production branch
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main-source
+
+      - name: Checkout testing branch
+        id: checkout-testing
+        uses: actions/checkout@v4
+        continue-on-error: true
+        with:
+          ref: testing
+          path: testing-source
+
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
-      - run: npm run build
+          cache-dependency-path: main-source/package-lock.json
+
+      - name: Read branch versions
+        id: versions
+        run: |
+          echo "main=$(git -C main-source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [ -d testing-source/.git ]; then
+            echo "testing=$(git -C testing-source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install production dependencies
+        run: npm ci --prefix main-source
+
+      - name: Stamp and build production site
+        env:
+          VITE_BUILD_VERSION: ${{ steps.versions.outputs.main }}
+        run: |
+          built_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          printf '{"buildId":"%s","builtAt":"%s"}\n' "$VITE_BUILD_VERSION" "$built_at" > main-source/web/public/version.json
+          sed -i "s/__SITE_BUILD_VERSION__/$VITE_BUILD_VERSION/g" main-source/web/public/site/index.html
+          npm run build --prefix main-source
+
+      - name: Install testing dependencies
+        if: steps.checkout-testing.outcome == 'success'
+        run: npm ci --prefix testing-source
+
+      - name: Stamp and build testing site at /testing
+        if: steps.checkout-testing.outcome == 'success'
+        env:
+          VITE_BUILD_VERSION: ${{ steps.versions.outputs.testing }}
+        run: |
+          built_at=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          printf '{"buildId":"%s","builtAt":"%s"}\n' "$VITE_BUILD_VERSION" "$built_at" > testing-source/web/public/version.json
+          sed -i "s/__SITE_BUILD_VERSION__/$VITE_BUILD_VERSION/g" testing-source/web/public/site/index.html
+          npm run build --prefix testing-source
+          mkdir -p main-source/dist/testing
+          cp -a testing-source/dist/. main-source/dist/testing/
+
       - uses: actions/configure-pages@v5
+
       - name: Verify Pages build output
-        run: test -s dist/index.html
+        run: test -s main-source/dist/index.html
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v4
         with:
           name: github-pages
-          path: ./dist
+          path: main-source/dist
 
   deploy:
     environment:
@@ -41,7 +94,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - name: Deploy to GitHub Pages
+      - name: Deploy production and testing Pages
         id: deployment
         uses: actions/deploy-pages@v4
         with:
