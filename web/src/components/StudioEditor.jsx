@@ -116,7 +116,7 @@ function colorToHex(value, fallback = '#ffffff') {
 
 function applyCanvasTheme(editor, siteTheme, themeCss, siteBackground) {
   const frameDoc = editor?.Canvas?.getFrameEl()?.contentDocument;
-  if (!frameDoc?.head || !frameDoc.documentElement) return false;
+  if (!frameDoc?.head || !frameDoc?.body || !frameDoc.documentElement) return false;
   frameDoc.documentElement.dataset.theme = siteTheme;
   let themeStyle = frameDoc.getElementById('cms-site-theme-preview');
   if (!themeStyle) {
@@ -539,6 +539,12 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
       );
     };
     ed.on('canvas:frame:load', attachFrameEvents);
+    // GrapesJS fires frame:load before it has finished rendering canvas components.
+    // Apply the theme again once the body is in place so the first rendered canvas
+    // cannot replace or miss the injected theme stylesheet.
+    ed.on('canvas:frame:load:body', () => {
+      applyCanvasTheme(ed, siteThemeRef.current, themeCssRef.current, siteBackgroundRef.current);
+    });
     attachFrameEvents();
 
     return () => {
