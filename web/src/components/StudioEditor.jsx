@@ -264,7 +264,12 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
         ],
       },
       canvas: {
-        styles: fontFamilies.map((family) => `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family).replace(/%20/g, '+')}:wght@400;500;600;700&display=swap`),
+        // GrapesJS owns these canvas stylesheets and reloads them with its iframe.
+        // Keep the site stylesheet here so the editor never falls back to browser defaults.
+        styles: [
+          '/site/site.css',
+          ...fontFamilies.map((family) => `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family).replace(/%20/g, '+')}:wght@400;500;600;700&display=swap`),
+        ],
       },
       components: html,
       style: styleEl?.textContent || '',
