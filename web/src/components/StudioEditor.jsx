@@ -8,7 +8,7 @@ import navbarPlugin from 'grapesjs-navbar';
 import exportPlugin from 'grapesjs-plugin-export';
 import gradientPlugin from 'grapesjs-style-gradient';
 import { api } from '../api.js';
-import { SITE_SHELL_PREVIEW_CSS, SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
+import { SITE_CANVAS_PREVIEW_CSS, SITE_SHELL_PREVIEW_CSS, SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
 import 'grapesjs/dist/css/grapes.min.css';
 
 const GOOGLE_SITES_LAYOUTS = [
@@ -114,19 +114,51 @@ function colorToHex(value, fallback = '#ffffff') {
   return rgb ? `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')}` : fallback;
 }
 
-function applyCanvasTheme(editor, siteTheme, themeCss, siteBackground) {
+const CANVAS_FRAME_STYLE = `
+  * ::-webkit-scrollbar-track { background: rgba(0, 0, 0, 0.1) }
+  * ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.2) }
+  * ::-webkit-scrollbar { width: 10px }
+`;
+
+function resolveSiteCssUrl() {
+  return new URL(`${import.meta.env.BASE_URL}site/site.css`, document.baseURI).href;
+}
+
+function getFontVarsCss(fonts) {
+  if (!fonts || Array.isArray(fonts)) return '';
+  const families = Array.isArray(fonts.families) ? fonts.families : [];
+  const bodyFont = families.includes(fonts.body) ? fonts.body : 'DM Sans';
+  const headingFont = families.includes(fonts.heading) ? fonts.heading : 'Cormorant Garamond';
+  const safe = (name) => String(name).replace(/["\\]/g, '');
+  return `:root { --sans: "${safe(bodyFont)}", 'Segoe UI', system-ui, sans-serif; --serif: "${safe(headingFont)}", 'Iowan Old Style', Georgia, serif; --display: "${safe(headingFont)}", 'Manrope', 'DM Sans', system-ui, sans-serif; }`;
+}
+
+function applyCanvasTheme(editor, siteTheme, themeCss, siteBackground, fonts) {
   const frameDoc = editor?.Canvas?.getFrameEl()?.contentDocument;
   if (!frameDoc?.head || !frameDoc?.body || !frameDoc.documentElement) return false;
-  frameDoc.documentElement.dataset.theme = siteTheme;
+  const activeTheme = siteTheme === 'dark' ? 'dark' : 'light';
+  frameDoc.documentElement.dataset.theme = activeTheme;
+  frameDoc.documentElement.style.removeProperty('--paper');
   let themeStyle = frameDoc.getElementById('cms-site-theme-preview');
   if (!themeStyle) {
     themeStyle = frameDoc.createElement('style');
     themeStyle.id = 'cms-site-theme-preview';
-    frameDoc.head.append(themeStyle);
   }
-  themeStyle.textContent = `${SITE_THEME_PREVIEW_CSS}\n${SITE_SHELL_PREVIEW_CSS}\n${themeCss || ''}\nhtml,body{min-width:0;max-width:100%;overflow-x:hidden}body>*{max-width:100%}img,video,iframe{max-width:100%}`;
-  const canvasBackground = siteBackground?.[siteTheme];
-  if (/^#[0-9a-f]{6}$/i.test(canvasBackground || '')) frameDoc.documentElement.style.setProperty('--paper', canvasBackground);
+  const canvasBackground = siteBackground?.[activeTheme];
+  const paperRule = /^#[0-9a-f]{6}$/i.test(canvasBackground || '')
+    ? `:root[data-theme="${activeTheme}"] { --paper: ${canvasBackground}; }`
+    : '';
+  themeStyle.textContent = [
+    SITE_THEME_PREVIEW_CSS,
+    SITE_SHELL_PREVIEW_CSS,
+    SITE_CANVAS_PREVIEW_CSS,
+    getFontVarsCss(fonts),
+    paperRule,
+    themeCss || '',
+  ].filter(Boolean).join('\n');
+  // Keep preview styles after GrapesJS-managed <link> tags so active themeCss
+  // and canvas overflow/typography rules always apply.
+  frameDoc.head.append(themeStyle);
   return true;
 }
 
@@ -150,6 +182,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
   themeCssRef.current = themeCss;
   const siteBackgroundRef = useRef(siteBackground);
   siteBackgroundRef.current = siteBackground;
+  const fontsRef = useRef(fonts);
+  fontsRef.current = fonts;
   const componentClipboardRef = useRef({ items: [], parent: null, index: null });
   const clipboardHistoryRef = useRef([]);
 
@@ -170,13 +204,15 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
   const [clipboardHistory, setClipboardHistory] = useState([]);
   const [uploadState, setUploadState] = useState('');
   const [canvasPosition, setCanvasPosition] = useState({ x: 0, y: 0 });
-  const fontFamilies = fonts?.families?.length ? fonts.families : ['DM Sans', 'Cormorant Garamond', 'Manrope'];
+  const fontFamilies = Array.isArray(fonts)
+    ? (fonts.length ? fonts : ['DM Sans', 'Cormorant Garamond', 'Manrope'])
+    : (fonts?.families?.length ? fonts.families : ['DM Sans', 'Cormorant Garamond', 'Manrope']);
 
   useEffect(() => {
     if (!hostRef.current) return;
 
     const doc = new DOMParser().parseFromString(value || '<p></p>', 'text/html');
-    const styleEl = doc.querySelector('style[data-cms-style], style');
+    const pageStyles = [...doc.querySelectorAll('style')].map((el) => el.textContent || '').join('\n');
     const html = doc.body.innerHTML.replace(/<style[\s\S]*?<\/style>/gi, '') || '<p></p>';
 
     const ed = grapesjs.init({
@@ -264,15 +300,17 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
         ],
       },
       canvas: {
-        // GrapesJS owns these canvas stylesheets and reloads them with its iframe.
-        // Keep the site stylesheet here so the editor never falls back to browser defaults.
+        // Override GrapesJS default frameStyle so it does not inject
+        // `body { background-color: #fff }` inside <body> after <head> styles.
+        frameStyle: CANVAS_FRAME_STYLE,
+        // Resolve against document.baseURI so Vite's `base: './'` works under subpaths.
         styles: [
-          '/site/site.css',
+          resolveSiteCssUrl(),
           ...fontFamilies.map((family) => `https://fonts.googleapis.com/css2?family=${encodeURIComponent(family).replace(/%20/g, '+')}:wght@400;500;600;700&display=swap`),
         ],
       },
       components: html,
-      style: styleEl?.textContent || '',
+      style: pageStyles,
     });
 
     editorRef.current = ed;
@@ -334,7 +372,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
         guideLayer.style.cssText = 'position:fixed;inset:0;z-index:2147483000;pointer-events:none;overflow:hidden';
         frameDoc.body.append(guideLayer);
       }
-      applyCanvasTheme(ed, siteThemeRef.current, themeCssRef.current, siteBackgroundRef.current);
+      applyCanvasTheme(ed, siteThemeRef.current, themeCssRef.current, siteBackgroundRef.current, fontsRef.current);
       let guideFrame = 0;
       const updateGuides = () => {
         cancelAnimationFrame(guideFrame);
@@ -548,7 +586,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
     // Apply the theme again once the body is in place so the first rendered canvas
     // cannot replace or miss the injected theme stylesheet.
     ed.on('canvas:frame:load:body', () => {
-      applyCanvasTheme(ed, siteThemeRef.current, themeCssRef.current, siteBackgroundRef.current);
+      applyCanvasTheme(ed, siteThemeRef.current, themeCssRef.current, siteBackgroundRef.current, fontsRef.current);
     });
     attachFrameEvents();
 
@@ -562,11 +600,11 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
     const ed = editorRef.current;
     if (!ed || value === lastAppliedValueRef.current) return;
     const parsed = new DOMParser().parseFromString(value || '<p></p>', 'text/html');
-    const styleEl = parsed.querySelector('style[data-cms-style], style');
+    const pageStyles = [...parsed.querySelectorAll('style')].map((el) => el.textContent || '').join('\n');
     const html = parsed.body.innerHTML.replace(/<style[\s\S]*?<\/style>/gi, '') || '<p></p>';
     skipSyncRef.current = true;
     ed.setComponents(html);
-    ed.setStyle(styleEl?.textContent || '');
+    ed.setStyle(pageStyles);
     lastAppliedValueRef.current = value;
     queueMicrotask(() => { skipSyncRef.current = false; });
   }, [value]);
@@ -577,12 +615,12 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
     let attempts = 0;
     let frame = 0;
     const applyWhenReady = () => {
-      if (applyCanvasTheme(ed, siteTheme, themeCss, siteBackground) || attempts++ >= 12) return;
+      if (applyCanvasTheme(ed, siteTheme, themeCss, siteBackground, fonts) || attempts++ >= 12) return;
       frame = requestAnimationFrame(applyWhenReady);
     };
     applyWhenReady();
     return () => cancelAnimationFrame(frame);
-  }, [siteTheme, siteBackground?.light, siteBackground?.dark, themeCss]);
+  }, [siteTheme, siteBackground?.light, siteBackground?.dark, themeCss, fonts]);
 
   function insertHtml(htmlSnippet) {
     const ed = editorRef.current;
