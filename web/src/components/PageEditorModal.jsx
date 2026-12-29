@@ -446,10 +446,14 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
   }
 
   async function save(event) {
-    event.preventDefault();
+    event?.preventDefault();
+    return savePage();
+  }
+
+  async function savePage() {
     if (!draftRef.current.title.trim()) {
       setLocalError('Моля, въведете заглавие на страницата.');
-      return;
+      return false;
     }
     setLocalError('');
     setSaving(true);
@@ -481,8 +485,10 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
       dirtyRef.current = false;
       onSaved();
       flash(user.role === 'editor' ? 'Страницата е изпратена за одобрение.' : 'Страницата е запазена.');
+      return true;
     } catch (error) {
       setLocalError(error.message);
+      return false;
     } finally {
       setSaving(false);
     }
@@ -521,8 +527,9 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
     if (restoringCloud) {
       try {
         await saveDraft();
+        if (item?.id && !(await savePage())) return;
         setVersionsOpen(false);
-        flash('Последната избрана облачна версия е възстановена и записана. Предишното състояние е архивирано.');
+        flash(item?.id ? 'Облачната версия е възстановена в страницата. Предишното състояние е архивирано.' : 'Облачната версия е възстановена и записана като чернова.');
       } catch (error) {
         setLocalError(`Версията е заредена локално, но не се записа в облака: ${error.message}`);
       }
