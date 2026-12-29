@@ -8,7 +8,7 @@ import navbarPlugin from 'grapesjs-navbar';
 import exportPlugin from 'grapesjs-plugin-export';
 import gradientPlugin from 'grapesjs-style-gradient';
 import { api } from '../api.js';
-import { SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
+import { SITE_SHELL_PREVIEW_CSS, SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
 import 'grapesjs/dist/css/grapes.min.css';
 
 const GOOGLE_SITES_LAYOUTS = [
@@ -315,7 +315,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
         themeStyle.id = 'cms-site-theme-preview';
         frameDoc.head.append(themeStyle);
       }
-      themeStyle.textContent = `${SITE_THEME_PREVIEW_CSS}\n${themeCssRef.current || ''}`;
+      themeStyle.textContent = `${SITE_THEME_PREVIEW_CSS}\n${SITE_SHELL_PREVIEW_CSS}\n${themeCssRef.current || ''}`;
       const canvasBackground = siteBackgroundRef.current?.[siteThemeRef.current];
       if (/^#[0-9a-f]{6}$/i.test(canvasBackground || '')) frameDoc.documentElement.style.setProperty('--paper', canvasBackground);
       let guideFrame = 0;
@@ -554,7 +554,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
       frameDoc.documentElement.dataset.theme = siteTheme;
       let themeStyle = frameDoc.getElementById('cms-site-theme-preview');
       if (!themeStyle) { themeStyle = frameDoc.createElement('style'); themeStyle.id = 'cms-site-theme-preview'; frameDoc.head.append(themeStyle); }
-      themeStyle.textContent = `${SITE_THEME_PREVIEW_CSS}\n${themeCss || ''}`;
+      themeStyle.textContent = `${SITE_THEME_PREVIEW_CSS}\n${SITE_SHELL_PREVIEW_CSS}\n${themeCss || ''}`;
       const canvasBackground = siteBackground?.[siteTheme];
       if (/^#[0-9a-f]{6}$/i.test(canvasBackground || '')) frameDoc.documentElement.style.setProperty('--paper', canvasBackground);
     }
