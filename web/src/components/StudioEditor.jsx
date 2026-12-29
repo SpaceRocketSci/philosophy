@@ -909,7 +909,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
             type="button"
             className="studio-icon-btn"
             title="Върни (Undo)"
-            onClick={() => editorRef.current?.UndoManager.undo()}
+            aria-label="Върни последната промяна"
+            onClick={() => editorRef.current?.runCommand('core:undo')}
           >
             <i className="fa-solid fa-rotate-left" />
           </button>
@@ -917,7 +918,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
             type="button"
             className="studio-icon-btn"
             title="Повтори (Redo)"
-            onClick={() => editorRef.current?.UndoManager.redo()}
+            aria-label="Повтори отменената промяна"
+            onClick={() => editorRef.current?.runCommand('core:redo')}
           >
             <i className="fa-solid fa-rotate-right" />
           </button>
