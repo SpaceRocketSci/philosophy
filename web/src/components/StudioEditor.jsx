@@ -204,6 +204,11 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
   const [clipboardHistory, setClipboardHistory] = useState([]);
   const [uploadState, setUploadState] = useState('');
   const [canvasPosition, setCanvasPosition] = useState({ x: 0, y: 0 });
+  const canvasHasContent = Boolean(String(value || '')
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<[^>]*>/g, '')
+    .trim() || String(value || '').match(/<(?:img|iframe|video|audio|svg|table|hr)\b/i));
   const fontFamilies = Array.isArray(fonts)
     ? (fonts.length ? fonts : ['DM Sans', 'Cormorant Garamond', 'Manrope'])
     : (fonts?.families?.length ? fonts.families : ['DM Sans', 'Cormorant Garamond', 'Manrope']);
@@ -1152,6 +1157,11 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
           }}
         >
           <div ref={hostRef} className="studio-gjs-host" />
+          {!canvasHasContent && <div className="studio-canvas-empty" role="status">
+            <i className="fa-solid fa-file-circle-plus" aria-hidden="true" />
+            <strong>Основното съдържание е празно</strong>
+            <span>Заглавието и описанието са в настройките на страницата. Добави блок отляво, за да започнеш.</span>
+          </div>}
           {collaboration?.peers?.filter(peer => Number.isFinite(peer.x) && Number.isFinite(peer.y)).map(peer => <div key={peer.connectionId} className="studio-collaborator-cursor" style={{ left: `${peer.x * 100}%`, top: `${peer.y * 100}%`, '--collaborator-color': peer.color }} aria-hidden="true"><i className="fa-solid fa-arrow-pointer" /><span>{peer.name}</span></div>)}
           <input className="canvas-scrollbar-x" aria-label="Хоризонтално придвижване" title="Плъзни за движение наляво и надясно" type="range" min="-1200" max="1200" value={canvasPosition.x} onChange={(e) => { const x = Number(e.target.value); panCanvas(x - canvasPosition.x, 0); }} />
           <input className="canvas-scrollbar-y" aria-label="Вертикално придвижване" title="Плъзни за движение нагоре и надолу" type="range" min="-1200" max="1200" value={canvasPosition.y} onChange={(e) => { const y = Number(e.target.value); panCanvas(0, y - canvasPosition.y); }} />
