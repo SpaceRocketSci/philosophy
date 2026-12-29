@@ -301,6 +301,9 @@ function EntityPanel({ type, title, desc, flash, actor }) {
 
 function UsersPanel({ flash, actor }) {
   const [users, setUsers] = useState([]);
+  const [presence, setPresence] = useState([]);
+  const [presenceRoles, setPresenceRoles] = useState({ editor: false, admin: false });
+  const [presenceSaving, setPresenceSaving] = useState(false);
   const [form, setForm] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [editingName, setEditingName] = useState('');
@@ -315,6 +318,24 @@ function UsersPanel({ flash, actor }) {
   useEffect(() => {
     api('/users').then(setUsers).catch((e) => flash(e.message));
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    const refresh = () => api('/presence').then((items) => { if (active) setPresence(items); }).catch(() => {});
+    if (actor.role === 'owner') api('/presence/settings').then((value) => { if (active) setPresenceRoles(value); }).catch(() => {});
+    if (actor.role === 'owner' || actor.permissions?.actions?.['users.presence'] !== false) {
+      refresh(); const timer = setInterval(refresh, 15000);
+      return () => { active = false; clearInterval(timer); };
+    }
+    return () => { active = false; };
+  }, [actor]);
+
+  async function savePresenceRoles(next) {
+    setPresenceRoles(next); setPresenceSaving(true);
+    try { setPresenceRoles(await api('/presence/settings', { method: 'PUT', body: next })); flash('Правото за преглед на присъствието е запазено.'); }
+    catch (error) { flash(error.message); }
+    finally { setPresenceSaving(false); }
+  }
 
   async function save(e) {
     e.preventDefault();
@@ -421,6 +442,8 @@ function UsersPanel({ flash, actor }) {
           </button>
         }
       />
+      {actor.role === 'owner' && <section className="panel presence-settings"><h3>Видимост на присъствието</h3><p className="sub">Собственикът вижда екипа винаги. Разреши на роли да виждат кой е онлайн и върху коя секция работи.</p><div className="presence-role-options">{[['editor','Редактори'],['admin','Администратори']].map(([role,label]) => <label className="team-choice" key={role}><input type="checkbox" checked={!!presenceRoles[role]} disabled={presenceSaving} onChange={(event) => savePresenceRoles({ ...presenceRoles, [role]: event.target.checked })} />{label}</label>)}</div></section>}
+      {(actor.role === 'owner' || actor.permissions?.actions?.['users.presence'] !== false) && <section className="panel presence-panel"><div className="presence-heading"><h3>Екипът онлайн</h3><span>{presence.length} онлайн</span></div>{presence.length ? <div className="presence-list">{presence.map((person) => <div className="presence-person" key={person.id}><span className="presence-dot" /><strong>{person.name}</strong><span className="role-chip">{roles[person.role]}</span><small>{person.activity}</small></div>)}</div> : <p className="sub">Няма активни потребители в момента.</p>}</section>}
       {manageableUsers.length > 0 && <div className="user-bulk-toolbar"><label><input type="checkbox" checked={manageableUsers.length > 0 && manageableUsers.every((u) => selectedUserIds.includes(u.id))} onChange={(event) => setSelectedUserIds(event.target.checked ? manageableUsers.map((u) => u.id) : [])} />Избери всички достъпни профили</label><span>{selectedUserIds.length ? `Избрани: ${selectedUserIds.length}` : 'Маркирай няколко профила, за да зададеш роля и права наведнъж.'}</span>{selectedUserIds.length > 0 && <button className="btn btn-primary btn-small" onClick={openBulkEditor}>Роля и права за избраните</button>}</div>}
       <section className="panel">
         {users.map((u) => (
@@ -479,6 +502,17 @@ function UsersPanel({ flash, actor }) {
       {bulkOpen && <div className="modal-backdrop"><section className="modal code-modal"><form onSubmit={saveBulkRights}><h2>Профил за {selectedUserIds.length} потребители</h2><p className="sub">Една роля и един набор от права ще се приложат към всички маркирани профили.</p><div className="field"><label>Роля</label><select value={rightsRole} onChange={(event) => setRightsRole(event.target.value)}><option value="editor">Редактор</option>{actor.role === 'owner' && <option value="admin">Администратор</option>}</select></div><div className="rights-grid">{rightsList.map(([key,label]) => <label className="team-choice" key={key}><input type="checkbox" checked={rightValues.actions[key] !== false} onChange={(event) => setRightValues((value) => ({ ...value, actions: { ...value.actions, [key]: event.target.checked } }))} />{label}</label>)}</div><div className="field"><label className="team-choice"><input type="checkbox" checked={rightValues.restrictPages} onChange={(event) => setRightValues((value) => ({ ...value, restrictPages: event.target.checked }))} />Ограничи до избрани страници</label></div>{rightValues.restrictPages && <div className="team-choice-list">{availablePages.map((page) => <label className="team-choice" key={page.id}><input type="checkbox" checked={rightValues.visiblePageIds.includes(page.id)} onChange={(event) => setRightValues((value) => ({ ...value, visiblePageIds: event.target.checked ? [...value.visiblePageIds, page.id] : value.visiblePageIds.filter((id) => id !== page.id) }))} />{page.title}</label>)}</div>}<div className="modal-actions"><button type="button" className="btn btn-light" onClick={() => setBulkOpen(false)}>Отказ</button><button className="btn btn-primary">Приложи към {selectedUserIds.length}</button></div></form></section></div>}
     </>
   );
+}
+
+function PresenceOnlyPanel() {
+  const [people, setPeople] = useState([]);
+  useEffect(() => {
+    let active = true;
+    const refresh = () => api('/presence').then((items) => { if (active) setPeople(items); }).catch(() => {});
+    refresh(); const timer = setInterval(refresh, 15000);
+    return () => { active = false; clearInterval(timer); };
+  }, []);
+  return <><Heading title="Потребители онлайн" desc="Кой е активен и върху какво работи." /><section className="panel presence-panel"><div className="presence-heading"><h3>Екипът онлайн</h3><span>{people.length} онлайн</span></div>{people.length ? <div className="presence-list">{people.map((person) => <div className="presence-person" key={person.id}><span className="presence-dot" /><strong>{person.name}</strong><span className="role-chip">{roles[person.role]}</span><small>{person.activity}</small></div>)}</div> : <p className="sub">Няма активни потребители в момента.</p>}</section></>;
 }
 
 function ChatPanel({ flash, user }) {
@@ -1290,12 +1324,22 @@ export default function App() {
   useEffect(() => {
     if (!user) return;
     const actions = user.permissions?.actions || {};
-    const actionByView = { home:'dashboard.view', pages:'pages.view', review:'reviews.view', chat:'chat.view', media:'media.view', fonts:'fonts.view', structure:'site-config.view', themes:'themes.view', templates:'templates.view', sections:'sections.view', users:'users.view', teams:'teams.view', settings:'settings.view' };
+    const actionByView = { home:'dashboard.view', pages:'pages.view', review:'reviews.view', chat:'chat.view', media:'media.view', fonts:'fonts.view', structure:'site-config.view', themes:'themes.view', templates:'templates.view', sections:'sections.view', users:user.role==='editor'?'users.presence':'users.view', teams:'teams.view', settings:'settings.view' };
     if (actions[actionByView[view]] === false) {
       const next = Object.entries(actionByView).find(([, action]) => actions[action] !== false)?.[0] || 'pages';
       setView(next);
     }
   }, [user, view]);
+
+  useEffect(() => {
+    if (!user) return;
+    const labels = { home:'Табло', pages:'Страници', review:'Заявки за одобрение', chat:'Общ чат', media:'Медийна библиотека', fonts:'Шрифтове', structure:'Структура на сайта', themes:'Теми', templates:'Шаблони', sections:'Секции', users:'Потребители', teams:'Екипи', settings:'Настройки' };
+    const editorLabel = editorRoute ? (editorRoute === 'new' ? 'Нова страница' : `Редактира страница ${pages.find((page) => page.id === Number(editorRoute))?.title || ''}`) : '';
+    const activity = editorLabel || labels[view] || 'В CMS';
+    const send = () => api('/presence', { method:'POST', body:{ activity } }).catch(() => {});
+    send(); const timer = setInterval(send, 20000);
+    return () => clearInterval(timer);
+  }, [user, view, editorRoute, pages]);
 
   useEffect(() => {
     if (!user) return;
@@ -1439,9 +1483,10 @@ export default function App() {
         ]
       : []),
   ];
+  if (user.role === 'editor' && user.permissions?.actions?.['users.presence'] !== false) nav.push(['users', 'fa-users', 'Потребители онлайн']);
   if (user.permissions?.actions?.['sections.view'] !== false) nav.push(['sections', 'fa-folder-tree', 'Секции']);
   const visibleNav = nav.filter(([id]) => {
-    const action = { home:'dashboard.view', pages:'pages.view', review:'reviews.view', chat:'chat.view', media:'media.view', fonts:'fonts.view', structure:'site-config.view', themes:'themes.view', templates:'templates.view', sections:'sections.view', users:'users.view', teams:'teams.view', settings:'settings.view' }[id];
+    const action = { home:'dashboard.view', pages:'pages.view', review:'reviews.view', chat:'chat.view', media:'media.view', fonts:'fonts.view', structure:'site-config.view', themes:'themes.view', templates:'templates.view', sections:'sections.view', users:user.role==='editor'?'users.presence':'users.view', teams:'teams.view', settings:'settings.view' }[id];
     return user.permissions?.actions?.[action] !== false;
   });
 
@@ -1744,7 +1789,7 @@ export default function App() {
             />
           )}
           {view === 'sections' && <SectionsPanel flash={flash} actor={user} />}
-          {view === 'users' && <UsersPanel flash={flash} actor={user} />}
+          {view === 'users' && (user.role === 'editor' ? <PresenceOnlyPanel /> : <UsersPanel flash={flash} actor={user} />)}
           {view === 'teams' && <TeamsPanel flash={flash} actor={user} />}
           {view === 'settings' && (
             <SettingsPanel

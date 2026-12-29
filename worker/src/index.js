@@ -168,6 +168,8 @@ export async function handle(request, env, actorOverride = null) {
     if(!user)return reply({user:null,configured:!!await first(env,"SELECT id FROM users WHERE role='owner'")});
     const own=await first(env,"SELECT permissions FROM access_overrides WHERE subject_type='user' AND subject_id=?",user.id);let permissions={};try{permissions=JSON.parse(own?.permissions||'{}')}catch{}
     const memberships=await rows(env,'SELECT team_id FROM team_members WHERE user_id=?',user.id);for(const member of memberships){const row=await first(env,"SELECT permissions FROM access_overrides WHERE subject_type='team' AND subject_id=?",member.team_id);try{const teamPermissions=JSON.parse(row?.permissions||'{}');permissions.actions={...(permissions.actions||{})};for(const [action,allowed] of Object.entries(teamPermissions.actions||{})){if(allowed===false)permissions.actions[action]=false;else if(permissions.actions[action]!==false)permissions.actions[action]=true}}catch{}}
+    const presenceSetting=await first(env,'SELECT value FROM settings WHERE key=?','presenceRoles');let presenceRoles={editor:false,admin:false};try{presenceRoles={...presenceRoles,...JSON.parse(presenceSetting?.value||'{}')}}catch{}
+    permissions.actions={...(permissions.actions||{}),'users.presence':user.role==='owner'||!!presenceRoles[user.role]};
     return reply({user:{...safeUser(user),permissions},configured:!!await first(env,"SELECT id FROM users WHERE role='owner'")});
   }
   if(!user)return reply({error:'Влез с Firebase акаунт с активна CMS роля.'},401);
@@ -433,6 +435,27 @@ export async function handle(request, env, actorOverride = null) {
     if(request.method==='POST'){if(!await canSendInConversation(conversation))return reply({error:'Нямаш право да изпращаш съобщения в този канал.'},403);const body=text((await request.json()).body,3000);if(!body)return reply({error:'Съобщението е празно.'},400);const result=await run(env,"INSERT INTO chat_messages(user_id,body,conversation_id,attachments) VALUES(?,?,1,'[]')",user.id,body);return reply(safeChatMessage(await first(env,'SELECT m.*,u.name author,u.role FROM chat_messages m JOIN users u ON u.id=m.user_id WHERE m.id=?',result.meta.last_row_id)))}
   }
   if(path==='/users'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(await rows(env,'SELECT id,name,email,role,active,created_at FROM users ORDER BY created_at DESC'))}
+  if(path==='/presence/settings'){
+    if(user.role!=='owner')return reply({error:'Само собственикът може да променя това право.'},403);
+    const row=await first(env,'SELECT value FROM settings WHERE key=?','presenceRoles');let roles={editor:false,admin:false};try{roles={...roles,...JSON.parse(row?.value||'{}')}}catch{}
+    if(request.method==='GET')return reply(roles);
+    if(request.method==='PUT'){const body=await request.json();roles={editor:!!body.editor,admin:!!body.admin};await run(env,'INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value','presenceRoles',JSON.stringify(roles));return reply(roles)}
+  }
+  if(path==='/presence'){
+    const setting=await first(env,'SELECT value FROM settings WHERE key=?','presenceRoles');let roleAccess={editor:false,admin:false};try{roleAccess={...roleAccess,...JSON.parse(setting?.value||'{}')}}catch{}
+    const canView=user.role==='owner'||!!roleAccess[user.role];
+    if(request.method==='POST'){
+      const body=await request.json().catch(()=>({})),activity=text(body.activity,160)||'В CMS';
+      await run(env,'INSERT INTO presence(user_id,activity,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(user_id) DO UPDATE SET activity=excluded.activity,updated_at=CURRENT_TIMESTAMP',user.id,activity);
+      return reply({ok:true});
+    }
+    if(request.method==='GET'){
+      if(!canView)return reply({error:'Нямаш право да виждаш присъствието на екипа.'},403);
+      const active=await rows(env,"SELECT u.id,u.name,u.role,p.activity,p.updated_at FROM users u LEFT JOIN presence p ON p.user_id=u.id WHERE u.active=1 ORDER BY u.name");
+      const cutoff=Date.now()-60000;
+      return reply(active.map(person=>({...person,online:person.updated_at&&Date.parse(person.updated_at.replace(' ','T')+'Z')>cutoff})).filter(person=>person.online));
+    }
+  }
   if(path==='/users'&&request.method==='POST'){
     if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);
     const body=await request.json(),name=text(body.name,100),email=text(body.email,254).toLowerCase(),role=text(body.role,20);
