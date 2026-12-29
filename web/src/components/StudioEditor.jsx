@@ -435,7 +435,9 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
         }
       };
       const onMarqueeStart = (event) => {
-        if (event.button !== 0 || !(event.shiftKey || event.ctrlKey || event.metaKey)) return;
+        const additive = event.shiftKey || event.ctrlKey || event.metaKey;
+        const startsOnCanvas = event.target === frameDoc.body || event.target === frameDoc.documentElement;
+        if (event.button !== 0 || (!additive && !startsOnCanvas)) return;
         if (event.target?.isContentEditable || event.target?.closest?.('input,textarea,select,[contenteditable="true"]')) return;
         event.preventDefault();
         event.stopImmediatePropagation();
