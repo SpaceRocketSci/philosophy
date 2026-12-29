@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as Y from 'yjs';
 import DiffMatchPatch from 'diff-match-patch';
 import { API, api } from '../api.js';
@@ -15,6 +15,21 @@ const encodeCollabUpdate = update => {
 };
 const decodeCollabUpdate = value => Uint8Array.from(atob(value), character => character.charCodeAt(0));
 const textDiffer = new DiffMatchPatch();
+const previewEscape = value => String(value ?? '').replace(/[&<>"']/g, character => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[character]));
+
+function renderPagePreview({ draft, templates, siteName, siteConfig, themeName, themeCss, siteTheme, siteBackground }) {
+  const template = templates.find(item => item.name === draft.template)?.markup;
+  const layout = template || `<article><header class="article-header"><h1>{{title}}</h1>{{summary}}</header><div class="article-body">{{content}}</div></article>`;
+  const content = layout.replaceAll('{{title}}', previewEscape(draft.title || 'Заглавие на страницата'))
+    .replaceAll('{{summary}}', previewEscape(draft.summary || 'Кратко описание на страницата.'))
+    .replaceAll('{{siteName}}', previewEscape(siteName || 'Философия'))
+    .replaceAll('{{logo}}', siteConfig?.logoUrl ? `<img class="template-site-logo" src="${previewEscape(siteConfig.logoUrl)}" alt="${previewEscape(siteName)}">` : '')
+    .replaceAll('{{content}}', draft.content || '<p>Основно съдържание на страницата...</p>');
+  const nav = (siteConfig?.menu || []).filter(item => item.kind === 'link' && !item.parentId).slice(0, 6).map(item => `<a href="${previewEscape(item.href)}">${previewEscape(item.label)}</a>`).join('');
+  const brand = siteConfig?.logoUrl ? `<img class="page-preview-logo" src="${previewEscape(siteConfig.logoUrl)}" alt="">` : '<span class="page-preview-glyph">φ</span>';
+  const paper = siteBackground?.[siteTheme] || '#faf8f3';
+  return `<!doctype html><html lang="bg" data-theme="${siteTheme}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${previewEscape(draft.title || 'Преглед')}</title><style>${SITE_THEME_PREVIEW_CSS}\n:root{--paper:${paper}}\n${themeCss || ''}\n*{box-sizing:border-box}body{margin:0;background:var(--paper);color:var(--ink);font-family:var(--sans)}.page-preview-header{position:sticky;top:0;z-index:2;border-bottom:1px solid var(--line);background:color-mix(in srgb,var(--paper) 94%,transparent);backdrop-filter:blur(12px)}.page-preview-header-inner,.page-preview-footer-inner{width:min(100% - 40px,1040px);margin:auto}.page-preview-header-inner{display:flex;align-items:center;justify-content:space-between;gap:18px;min-height:72px}.page-preview-brand{display:flex;align-items:center;gap:10px;color:var(--ink);font:700 18px var(--serif);text-decoration:none}.page-preview-glyph{display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--accent);border-radius:50%;color:var(--accent);background:var(--accent-soft)}.page-preview-logo{max-width:145px;max-height:42px;object-fit:contain}.page-preview-tagline{display:block;color:var(--muted);font:400 11px var(--sans);margin-top:3px}.page-preview-nav{display:flex;align-items:center;gap:6px;flex-wrap:wrap}.page-preview-nav a{padding:7px 10px;border-radius:20px;color:var(--muted);font-size:12px;text-decoration:none}.page-preview-content{min-height:65vh;padding:48px 20px 64px}.page-preview-content>article{max-width:840px;margin:auto}.page-preview-content .article-body{line-height:1.75;color:var(--ink-soft)}.page-preview-content .article-header{margin-bottom:28px}.page-preview-content h1{font:600 clamp(34px,5vw,58px)/1.08 var(--serif);color:var(--ink)}.page-preview-content h2,.page-preview-content h3{font-family:var(--serif);color:var(--ink)}.page-preview-content a{color:var(--accent)}.page-preview-footer{border-top:1px solid var(--line);padding:22px 0;color:var(--muted);font-size:12px}.page-preview-footer-inner{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}</style></head><body><header class="page-preview-header"><div class="page-preview-header-inner"><a class="page-preview-brand" href="#">${brand}<span>${previewEscape(siteName || 'Философия')}${siteConfig?.headerTagline ? `<small class="page-preview-tagline">${previewEscape(siteConfig.headerTagline)}</small>` : ''}</span></a><nav class="page-preview-nav">${nav}</nav></div></header><main class="page-preview-content">${content}</main><footer class="page-preview-footer"><div class="page-preview-footer-inner"><span>${previewEscape(siteConfig?.footerText || siteName || 'Философия')}</span><span>${previewEscape(themeName || 'Тема на сайта')}</span></div></footer></body></html>`;
+}
 
 export default function PageEditorModal({ item, user, onClose, onSaved, flash }) {
   const draftKey = `${user.id}-${item?.id || 'new'}`;
@@ -70,7 +85,12 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
   const [fontConfig, setFontConfig] = useState({ families: ['DM Sans', 'Cormorant Garamond', 'Manrope'], body: 'DM Sans', heading: 'Cormorant Garamond' });
   const [fontsLoaded, setFontsLoaded] = useState(false);
   const [templates, setTemplates] = useState([]);
+  const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
+  const [themeCss, setThemeCss] = useState('');
+  const [themeName, setThemeName] = useState('Стандартна тема');
   const [sections, setSections] = useState([]);
+  const pagePreviewHtml = useMemo(() => renderPagePreview({ draft, templates, siteName: siteConfig?.siteName, siteConfig, themeName, themeCss, siteTheme, siteBackground }), [draft, templates, siteConfig, themeName, themeCss, siteTheme, siteBackground]);
+  const selectedTemplateName = draft.template === 'Default' ? 'Стандартно' : (templates.find(template => template.name === draft.template)?.name || draft.template || 'Стандартно');
   const canAssignSection = user.role === 'owner' || (user.role === 'admin' && user.permissions?.actions?.['sections.move-pages'] !== false);
 
   const draftRef = useRef(draft);
@@ -290,6 +310,12 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
     return true;
   }
 
+  function applyTemplate(templateName) {
+    updateDraft({ template: templateName });
+    setTemplatePickerOpen(false);
+    setMode('preview');
+  }
+
   useEffect(() => {
     if (initial.title) return;
     api(`/drafts/${encodeURIComponent(draftKey)}`)
@@ -312,7 +338,13 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
   }, []);
 
   useEffect(() => {
-    api('/templates').then(setTemplates).catch(() => {});
+    api('/editor-context').then((context) => {
+      setTemplates(context.templates || []);
+      setThemeCss(context.themeCss || '');
+      setThemeName(context.themeName || 'Стандартна тема');
+      setSiteConfig(current => ({ ...(current || {}), ...(context.siteConfig || {}), siteName: context.siteName || 'Философия' }));
+      setSiteBackground({ light: context.siteConfig?.siteBackgroundLight || '#faf8f3', dark: context.siteConfig?.siteBackgroundDark || '#121519' });
+    }).catch(() => {});
     if (canAssignSection) api('/sections').then((result) => setSections(result.sections || [])).catch(() => {});
   }, []);
 
@@ -320,7 +352,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
     api('/site-config').then((config) => {
       const systemTheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
       setSiteTheme(config.defaultTheme === 'light' || config.defaultTheme === 'dark' ? config.defaultTheme : systemTheme);
-      setSiteConfig(config);
+      setSiteConfig(current => ({ ...config, siteName: current?.siteName || 'Философия' }));
       setSiteBackground({ light: config.siteBackgroundLight || '#faf8f3', dark: config.siteBackgroundDark || '#121519' });
     }).catch(() => {});
   }, []);
@@ -481,14 +513,6 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
           <label>Адрес (slug)</label>
           <input placeholder="primer-slug" {...field('slug')} />
         </div>
-        <div className="field">
-          <label>Шаблон</label>
-          <select {...field('template')}>
-            <option value="Default">Стандартен шаблон</option>
-            {templates.map((template) => <option key={template.id} value={template.name}>{template.name}</option>)}
-            {draft.template && draft.template !== 'Default' && !templates.some((template) => template.name === draft.template) && <option value={draft.template}>{draft.template} (липсващ шаблон)</option>}
-          </select>
-        </div>
         {canAssignSection && <div className="field"><label>Секция</label><select {...field('sectionId')}><option value="">Без секция</option>{sections.map((section) => <option key={section.id} value={section.id}>{section.name}</option>)}</select></div>}
         <div className="field">
           <label>Кратко описание</label>
@@ -522,7 +546,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
             onClick={() => setMode('wysiwyg')}
           >
             <i className="fa-solid fa-wand-magic-sparkles" />
-            <span>Студио (WYSIWYG)</span>
+            <span>Визуален редактор</span>
           </button>
           <button
             type="button"
@@ -530,7 +554,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
             onClick={() => setMode('ide')}
           >
             <i className="fa-solid fa-code" />
-            <span>VS Code IDE</span>
+            <span>Разширен код (VS Code)</span>
           </button>
           <button
             type="button"
@@ -577,7 +601,11 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
         </div>
       </header>
 
+      <div className="cms-template-toolbar"><div><label>Оформление на страницата</label><strong>{selectedTemplateName}</strong></div><button type="button" className="btn btn-light btn-small" onClick={() => setTemplatePickerOpen(true)}><i className="fa-solid fa-table-cells-large" /> Избери оформление</button><span>Обща тема: {themeName} · header · цветове · footer</span></div>
+
       {localError && <div className="cms-editor-error-banner">{localError}</div>}
+
+      {templatePickerOpen && <div className="modal-backdrop template-picker-backdrop"><section className="modal template-picker-modal" role="dialog" aria-modal="true" aria-labelledby="template-picker-title"><header><div><h2 id="template-picker-title">Избери оформление</h2><p>Избери готова подредба и виж я веднага в прегледа. Текстът ти остава същият.</p></div><button type="button" className="icon-button" aria-label="Затвори" onClick={() => setTemplatePickerOpen(false)}>×</button></header><div className="template-picker-grid">{[{ id:'default', name:'Default', description:'Чисто оформление с фокус върху текста.' }, ...templates].map((template) => <article className={`template-picker-card ${draft.template === template.name ? 'selected' : ''}`} key={template.id}><iframe title={`Преглед: ${template.name === 'Default' ? 'Стандартно' : template.name}`} sandbox="" srcDoc={renderPagePreview({ draft:{ ...draft, template:template.name }, templates, siteName:siteConfig?.siteName, siteConfig, themeName, themeCss, siteTheme, siteBackground })} /><div className="template-picker-card-copy"><strong>{template.name === 'Default' ? 'Стандартно' : template.name}</strong><p>{template.description || (template.name === 'Default' ? 'Едноколонна статия с обичайни заглавия и текст.' : 'Готова структура с оформление от избраната тема.')}</p><button type="button" className={`btn btn-small ${draft.template === template.name ? 'btn-primary' : 'btn-light'}`} onClick={() => applyTemplate(template.name)}>{draft.template === template.name ? 'Избрано · прегледай' : 'Използвай оформление'}</button></div></article>)}</div></section></div>}
 
       {versionsOpen && <div className="modal-backdrop version-history-backdrop"><section className="modal version-history-modal"><header><div><h2>История на версиите</h2><p>Локалните версии са за тази сесия. Облачните се пазят в CMS и са достъпни за редакторите с достъп до страницата.</p></div><button type="button" className="icon-button" aria-label="Затвори" onClick={() => setVersionsOpen(false)}>×</button></header><nav className="version-history-tabs"><button type="button" className={versionsTab === 'local' ? 'active' : ''} onClick={() => setVersionsTab('local')}>Текуща сесия · {localVersions.length}</button><button type="button" className={versionsTab === 'cloud' ? 'active' : ''} onClick={() => setVersionsTab('cloud')}>Облак · {cloudVersions.length}</button></nav>{versionsLoading && versionsTab === 'cloud' ? <p className="version-history-empty">Зареждане на облачните версии…</p> : <div className="version-history-list">{(versionsTab === 'local' ? localVersions : cloudVersions).length ? (versionsTab === 'local' ? localVersions : cloudVersions).map((version) => <article className="version-history-item" key={`${versionsTab}-${version.id}`}><div><strong>{versionSnapshot(version).title || version.page_title || 'Без заглавие'}</strong><small>{new Date(version.created_at).toLocaleString('bg-BG')} · {version.author || user.name} · {version.source === 'saved' ? 'записана версия' : versionsTab === 'local' ? 'локална версия' : 'облачна чернова'}</small><p>{versionSnapshot(version).content ? versionSnapshot(version).content.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').slice(0, 180) : 'Празно съдържание'}</p></div><button type="button" className="btn btn-light btn-small" onClick={() => restoreVersion(version)}>Възстанови</button></article>) : <p className="version-history-empty">Няма архивирани версии.</p>}</div>}</section></div>}
 
@@ -590,6 +618,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
             collaboration={{ peers: collaborators, onPointer: (x, y) => collaborationRef.current?.sendPresence(x, y) }}
             sidebarContent={pageSettingsSidebar}
             fonts={fontConfig}
+            themeCss={themeCss}
             siteTheme={siteTheme}
             onSiteThemeChange={setSiteTheme}
             siteBackground={siteBackground}
@@ -601,7 +630,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
 
         {mode === 'ide' && (
           <div className="collab-ide-wrap" onPointerMove={(event) => { const bounds = event.currentTarget.getBoundingClientRect(); collaborationRef.current?.sendPresence((event.clientX - bounds.left) / bounds.width, (event.clientY - bounds.top) / bounds.height); }}>
-            <VsCodeIde mode="page" value={draft.content} onChange={updateContent} meta={draft} onMetaChange={updateDraft} siteTheme={siteTheme} onSiteThemeChange={setSiteTheme} siteBackground={siteBackground} height="calc(100vh - 58px)" />
+            <VsCodeIde mode="page" value={draft.content} onChange={updateContent} meta={draft} onMetaChange={updateDraft} siteTheme={siteTheme} onSiteThemeChange={setSiteTheme} siteBackground={siteBackground} pagePreviewHtml={pagePreviewHtml} themeCss={themeCss} height="calc(100vh - 58px)" />
             {collaborators.filter(peer => Number.isFinite(peer.x) && Number.isFinite(peer.y)).map(peer => <div key={peer.connectionId} className="studio-collaborator-cursor" style={{ left: `${peer.x * 100}%`, top: `${peer.y * 100}%`, '--collaborator-color': peer.color }} aria-hidden="true"><i className="fa-solid fa-arrow-pointer" /><span>{peer.name}</span></div>)}
           </div>
         )}
@@ -628,7 +657,7 @@ export default function PageEditorModal({ item, user, onClose, onSaved, flash })
               title="Преглед на страницата"
               className={`preview-frame ${previewDevice}`}
               sandbox="allow-same-origin"
-              srcDoc={`<!doctype html><html data-theme="${siteTheme}"><head><meta charset="utf-8"><style>${SITE_THEME_PREVIEW_CSS}\n:root{--paper:${siteBackground[siteTheme] || '#faf8f3'}}</style></head><body>${draft.content || ''}</body></html>`}
+              srcDoc={pagePreviewHtml}
             />
           </div>
         )}

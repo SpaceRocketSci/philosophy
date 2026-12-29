@@ -114,7 +114,7 @@ function colorToHex(value, fallback = '#ffffff') {
   return rgb ? `#${rgb.slice(1, 4).map((part) => Number(part).toString(16).padStart(2, '0')).join('')}` : fallback;
 }
 
-export default function StudioEditor({ value, onChange, sidebarContent, fonts, siteTheme = 'light', onSiteThemeChange, siteBackground = { light: '#faf8f3', dark: '#121519' }, onSiteBackgroundChange, onSaveSiteBackground, canChangeSiteBackground = true, collaboration }) {
+export default function StudioEditor({ value, onChange, sidebarContent, fonts, siteTheme = 'light', themeCss = '', onSiteThemeChange, siteBackground = { light: '#faf8f3', dark: '#121519' }, onSiteBackgroundChange, onSaveSiteBackground, canChangeSiteBackground = true, collaboration }) {
   const hostRef = useRef(null);
   const editorRef = useRef(null);
   const imageUploadRef = useRef(null);
@@ -130,6 +130,8 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
   const guidesEnabledRef = useRef(true);
   const siteThemeRef = useRef(siteTheme);
   siteThemeRef.current = siteTheme;
+  const themeCssRef = useRef(themeCss);
+  themeCssRef.current = themeCss;
   const siteBackgroundRef = useRef(siteBackground);
   siteBackgroundRef.current = siteBackground;
   const componentClipboardRef = useRef({ items: [], parent: null, index: null });
@@ -313,7 +315,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
         themeStyle.id = 'cms-site-theme-preview';
         frameDoc.head.append(themeStyle);
       }
-      themeStyle.textContent = SITE_THEME_PREVIEW_CSS;
+      themeStyle.textContent = `${SITE_THEME_PREVIEW_CSS}\n${themeCssRef.current || ''}`;
       const canvasBackground = siteBackgroundRef.current?.[siteThemeRef.current];
       if (/^#[0-9a-f]{6}$/i.test(canvasBackground || '')) frameDoc.documentElement.style.setProperty('--paper', canvasBackground);
       let guideFrame = 0;
@@ -550,10 +552,13 @@ export default function StudioEditor({ value, onChange, sidebarContent, fonts, s
     const frameDoc = editorRef.current?.Canvas.getFrameEl()?.contentDocument;
     if (frameDoc) {
       frameDoc.documentElement.dataset.theme = siteTheme;
+      let themeStyle = frameDoc.getElementById('cms-site-theme-preview');
+      if (!themeStyle) { themeStyle = frameDoc.createElement('style'); themeStyle.id = 'cms-site-theme-preview'; frameDoc.head.append(themeStyle); }
+      themeStyle.textContent = `${SITE_THEME_PREVIEW_CSS}\n${themeCss || ''}`;
       const canvasBackground = siteBackground?.[siteTheme];
       if (/^#[0-9a-f]{6}$/i.test(canvasBackground || '')) frameDoc.documentElement.style.setProperty('--paper', canvasBackground);
     }
-  }, [siteTheme, siteBackground?.light, siteBackground?.dark]);
+  }, [siteTheme, siteBackground?.light, siteBackground?.dark, themeCss]);
 
   function insertHtml(htmlSnippet) {
     const ed = editorRef.current;

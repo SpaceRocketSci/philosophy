@@ -38,15 +38,15 @@ export const DEFAULT_THEME_PREVIEW_JS = `document.querySelector('[data-preview-t
 function splitHtmlAndCss(raw) {
   const source = String(raw || '');
   const styleMatch = source.match(/<style(?:\s+data-cms-style)?[^>]*>([\s\S]*?)<\/style>/i);
-  const cssPart = styleMatch ? styleMatch[1].trim() : '';
-  const htmlPart = source.replace(/<style(?:\s+data-cms-style)?[^>]*>[\s\S]*?<\/style>/gi, '').trim();
+  const cssPart = styleMatch ? styleMatch[1] : '';
+  const htmlPart = source.replace(/<style(?:\s+data-cms-style)?[^>]*>[\s\S]*?<\/style>/gi, '');
   return { htmlPart, cssPart };
 }
 
 function combineHtmlAndCss(htmlPart, cssPart) {
-  const cleanCss = (cssPart || '').trim();
-  const cleanHtml = (htmlPart || '').trim();
-  if (!cleanCss) return cleanHtml;
+  const cleanCss = String(cssPart ?? '');
+  const cleanHtml = String(htmlPart ?? '');
+  if (!cleanCss.trim()) return cleanHtml;
   return `<style data-cms-style>\n${cleanCss}\n</style>\n${cleanHtml}`;
 }
 
@@ -161,6 +161,7 @@ export default function VsCodeIde({
   siteTheme = 'light',
   onSiteThemeChange,
   siteBackground = { light: '#faf8f3', dark: '#121519' },
+  pagePreviewHtml = '',
   fontConfig = { families: ['DM Sans', 'Cormorant Garamond', 'Manrope'], body: 'DM Sans', heading: 'Cormorant Garamond' },
   themeSources = {},
   onThemeSourcesChange = () => {},
@@ -527,6 +528,7 @@ export default function VsCodeIde({
       return `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?${params}">`;
     }).join('');
     const previewThemeCss = `${SITE_THEME_PREVIEW_CSS}\n:root{--paper:${previewPaper};--sans:"${bodyFont}",sans-serif;--serif:"${headingFont}",Georgia,serif;--display:"${headingFont}",sans-serif} body{font-family:var(--sans)}`;
+    if (!isSingleCss && !isSingleHtml && pagePreviewHtml) return pagePreviewHtml;
     if (isSingleCss) {
       const sampleHtml = themeSources.html ?? DEFAULT_THEME_PREVIEW_HTML;
       const sampleJs = themeSources.js ?? DEFAULT_THEME_PREVIEW_JS;
@@ -544,7 +546,7 @@ export default function VsCodeIde({
       return `<!doctype html><html data-theme="${activeSiteTheme}"><head><style>${previewThemeCss}</style></head><body>${doc}</body></html>`;
     }
     return `<!doctype html><html data-theme="${activeSiteTheme}"><head><meta charset="utf-8"><style>${previewThemeCss}\n${parsed.cssPart}</style></head><body>${parsed.htmlPart}</body></html>`;
-  }, [isSingleCss, isSingleHtml, value, parsed, activeSiteTheme, siteBackground?.light, siteBackground?.dark, fontConfig?.families, fontConfig?.body, fontConfig?.heading, themeSources.html, themeSources.js]);
+  }, [isSingleCss, isSingleHtml, value, parsed, activeSiteTheme, siteBackground?.light, siteBackground?.dark, fontConfig?.families, fontConfig?.body, fontConfig?.heading, themeSources.html, themeSources.js, pagePreviewHtml]);
 
   const previewSourceText = useMemo(() => {
     if (previewSource === 'css') return value || '/* Напиши CSS в theme.css — промените се виждат веднага в прегледа. */';
@@ -1067,6 +1069,7 @@ export default function VsCodeIde({
                     contextmenu: true,
                     wordWrap,
                     automaticLayout: true,
+                    scrollBeyondLastColumn: 40,
                     tabSize: 2,
                     insertSpaces: true,
                     detectIndentation: false,
@@ -1090,7 +1093,7 @@ export default function VsCodeIde({
                     bracketPairColorization: { enabled: isExtEnabled('brackets') },
                     smoothScrolling: true,
                     cursorBlinking: 'smooth',
-                    padding: { top: 10 },
+                    padding: { top: 10, right: 48, bottom: 40 },
                     scrollBeyondLastLine: false,
                   }}
                 />

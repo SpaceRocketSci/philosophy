@@ -47,6 +47,17 @@ function sanitizePageContent(content) {
   const safeHtml=sanitizeHtml(html,safeOptions);
   return styles.length?`<style>${styles.join('\n')}</style>${safeHtml}`:safeHtml;
 }
+const templateBaseStyles = {
+  'Есе и цитат': '.essay-layout{max-width:760px;margin:0 auto;padding:24px 12px}.essay-layout .article-header{text-align:center;margin:0 auto 42px}.essay-layout .article-eyebrow{letter-spacing:.14em;text-transform:uppercase}.essay-layout .article-title{max-width:700px;margin:16px auto;font-size:clamp(38px,6vw,64px);line-height:1.04}.essay-layout .article-summary{max-width:620px;margin:0 auto;font-size:20px}.essay-layout .article-body{font-size:18px;line-height:1.9}.essay-layout .article-body blockquote{margin:34px 0;padding:18px 24px;border-left:3px solid var(--accent);background:var(--accent-soft);font:italic 22px/1.6 var(--serif)}.essay-layout>footer{margin-top:42px;padding-top:18px;border-top:1px solid var(--line);text-align:center;color:var(--muted)}',
+  'Тематичен обзор': '.review-layout{max-width:980px;margin:0 auto;display:grid;grid-template-columns:minmax(0,1.35fr) minmax(210px,.65fr);gap:clamp(24px,5vw,64px);align-items:start}.review-layout>.article-header{position:sticky;top:24px;margin:0;padding:28px;border:1px solid var(--line);border-radius:16px;background:var(--paper-elevated);box-shadow:var(--shadow-sm)}.review-layout>.article-header .article-title{font-size:clamp(34px,4vw,48px)}.review-layout>.article-body{padding:10px 0;font-size:17px;line-height:1.85}.review-layout>.article-body h2{padding-bottom:10px;border-bottom:1px solid var(--line)}.review-layout>.article-body hr{border:0;border-top:1px solid var(--line);margin:24px 0}@media(max-width:700px){.review-layout{grid-template-columns:1fr}.review-layout>.article-header{position:static}}',
+  'Визуален обзор': '.visual-overview{max-width:980px;margin:auto}.visual-overview>.article-header{padding:clamp(28px,6vw,72px);border-radius:22px;background:linear-gradient(135deg,var(--accent-soft),var(--paper-elevated));border:1px solid var(--line)}.visual-overview .article-eyebrow{color:var(--accent);font-weight:700;letter-spacing:.12em;text-transform:uppercase}.visual-overview .article-title{max-width:760px;margin:18px 0;font-size:clamp(42px,7vw,76px);line-height:1}.visual-overview .article-summary{max-width:660px;font-size:clamp(18px,2.4vw,24px);line-height:1.6}.visual-overview>.article-body{max-width:760px;margin:36px auto;font-size:18px;line-height:1.9}.visual-overview blockquote{margin:32px 0;padding:20px 24px;border-left:4px solid var(--accent);border-radius:0 12px 12px 0;background:var(--paper-elevated);box-shadow:var(--shadow-sm);font:italic 22px/1.6 var(--serif)}',
+  'Карти за идеи': '.idea-cards{max-width:1000px;margin:auto}.idea-cards>.article-header{max-width:760px;margin:0 auto 34px;text-align:center}.idea-cards>.article-header .article-title{font-size:clamp(36px,6vw,60px)}.idea-cards>.article-body{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,250px),1fr));gap:16px;align-items:start}.idea-cards>.article-body>h2,.idea-cards>.article-body>h3{grid-column:1/-1;margin-bottom:0}.idea-cards>.article-body>p,.idea-cards>.article-body>blockquote,.idea-cards>.article-body>ul,.idea-cards>.article-body>ol{margin:0;padding:18px;border:1px solid var(--line);border-radius:14px;background:var(--paper-elevated);box-shadow:var(--shadow-sm)}.idea-cards>.article-body>blockquote{border-left:3px solid var(--accent);background:var(--accent-soft);font:italic 19px/1.6 var(--serif)}@media(max-width:600px){.idea-cards>.article-body{grid-template-columns:1fr}}',
+};
+function sanitizeTemplate(template) {
+  const markup=sanitizePageContent(template.markup||'');
+  const base=templateBaseStyles[template.name]||'';
+  return {...template,markup:base?`${markup}<style>${safeCss(base)}</style>`:markup};
+}
 const first = (env, sql, ...args) => env.DB.prepare(sql).bind(...args).first();
 const rows = async (env, sql, ...args) => (await env.DB.prepare(sql).bind(...args).all()).results;
 const run = (env, sql, ...args) => env.DB.prepare(sql).bind(...args).run();
@@ -126,7 +137,7 @@ async function publish(env) {
   const settings = await rows(env, 'SELECT key,value FROM settings');
   const values = Object.fromEntries(settings.map(item => [item.key,item.value]));
   const parseSetting = (key, fallback) => { try { return JSON.parse(values[key] || 'null') ?? fallback } catch { return fallback } };
-  const snapshot = { pages:pages.map(page=>({...page,content:sanitizePageContent(page.content)})), sections, templates:templates.map(item=>({...item,markup:sanitizeHtml(item.markup,safeOptions)})), themeCss:safeCss(theme?.styles||''), site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''}, siteConfig:{headerTagline:'',footerText:values.siteDescription||'Място за текстове и идеи.',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',siteBackgroundLight:'#faf8f3',siteBackgroundDark:'#121519',menu:[],...parseSetting('siteConfig',{})}, fonts:parseSetting('siteFonts',{families:['DM Sans','Cormorant Garamond','Manrope'],body:'DM Sans',heading:'Cormorant Garamond'}) };
+  const snapshot = { pages:pages.map(page=>({...page,content:sanitizePageContent(page.content)})), sections, templates:templates.map(sanitizeTemplate), themeCss:safeCss(theme?.styles||''), site:{name:values.siteName||'Моят сайт',description:values.siteDescription||'',url:values.siteUrl||''}, siteConfig:{headerTagline:'',footerText:values.siteDescription||'Място за текстове и идеи.',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',siteBackgroundLight:'#faf8f3',siteBackgroundDark:'#121519',menu:[],...parseSetting('siteConfig',{})}, fonts:parseSetting('siteFonts',{families:['DM Sans','Cormorant Garamond','Manrope'],body:'DM Sans',heading:'Cormorant Garamond'}) };
   const serialized = JSON.stringify(snapshot, null, 2);
   if (new TextEncoder().encode(serialized).length > 900000) throw new Error('Съдържанието за публикуване надхвърля лимита на GitHub файла.');
   const path = 'web/public/content.json', branch = env.GITHUB_BRANCH || 'main';
@@ -555,6 +566,13 @@ export async function handle(request, env, actorOverride = null) {
   }
   if(path==='/settings'&&request.method==='GET'){if(!requireRole('owner','admin'))return reply({error:'Нямаш права.'},403);return reply(Object.fromEntries((await rows(env,'SELECT key,value FROM settings')).map(item=>[item.key,item.value])))}
   if(path==='/editor-config'&&request.method==='GET'){const row=await first(env,'SELECT value FROM settings WHERE key=?','editorConfig');let value={};try{value=JSON.parse(row?.value||'{}')}catch{}return reply({...editorConfig,...value})}
+  if(path==='/editor-context'&&request.method==='GET'){
+    const configRow=await first(env,'SELECT value FROM settings WHERE key=?','siteConfig'),siteName=await first(env,'SELECT value FROM settings WHERE key=?','siteName'),activeTheme=await first(env,'SELECT name,styles FROM themes WHERE active=1');
+    const defaults={headerTagline:'',footerText:'',searchEnabled:true,searchPlaceholder:'Търси в сайта…',themeSwitcher:true,defaultTheme:'system',siteBackgroundLight:'#faf8f3',siteBackgroundDark:'#121519',logoUrl:'',faviconUrl:'',menu:[]};let siteConfig=defaults;
+    try{siteConfig={...defaults,...(JSON.parse(configRow?.value||'null')||{})}}catch{}
+    const templates=(await rows(env,'SELECT id,name,description,markup FROM templates ORDER BY name')).map(sanitizeTemplate);
+    return reply({templates,themeName:activeTheme?.name||'Стандартна тема',themeCss:safeCss(activeTheme?.styles||''),siteName:siteName?.value||'Философия',siteConfig});
+  }
   if(path==='/settings'&&request.method==='PUT'){
     if(user.role!=='owner')return reply({error:'Само собственикът може да променя настройките.'},403);
     const body=await request.json(),updates=[];
