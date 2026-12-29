@@ -10,7 +10,7 @@ import HtmlWorker from '../../../node_modules/monaco-editor/esm/vs/language/html
 import JsonWorker from '../../../node_modules/monaco-editor/esm/vs/language/json/json.worker.js?worker';
 import TsWorker from '../../../node_modules/monaco-editor/esm/vs/language/typescript/ts.worker.js?worker';
 import { initVimMode } from 'monaco-vim';
-import { createKernel, MemoryFs } from 'unkernel/web';
+import { createKernel, MemoryFs, wispBackend } from 'unkernel/web';
 import { SITE_THEME_PREVIEW_CSS } from '../siteTheme.js';
 
 globalThis.MonacoEnvironment = {
@@ -150,6 +150,11 @@ export default function VsCodeIde({
   };
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelTab, setPanelTab] = useState('terminal'); // problems | output | terminal
+  const [panelHeight, setPanelHeight] = useState(() => {
+    const saved = Number(localStorage.getItem('philosophy-ide-panel-height'));
+    return Number.isFinite(saved) && saved >= 100 ? Math.min(saved, 600) : 190;
+  });
+  const panelDragRef = useRef(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [cursor, setCursor] = useState({ ln: 1, col: 1 });
   const [vimMode, setVimMode] = useState(() => localStorage.getItem('philosophy-ide-vim') === 'true');
@@ -177,6 +182,20 @@ export default function VsCodeIde({
   const [detachedPreview, setDetachedPreview] = useState(false);
   const [termLines, setTermLines] = useState(['Debian Linux терминал · работна папка /work']);
   const [termInput, setTermInput] = useState('');
+
+  useEffect(() => {
+    const move = (event) => {
+      if (!panelDragRef.current) return;
+      const { y, height } = panelDragRef.current;
+      const next = Math.max(100, Math.min(window.innerHeight * 0.7, height + y - event.clientY));
+      setPanelHeight(next);
+      localStorage.setItem('philosophy-ide-panel-height', String(Math.round(next)));
+    };
+    const up = () => { panelDragRef.current = null; };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    return () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+  }, []);
 
   const isExtEnabled = (id) => extensions.find((e) => e.id === id)?.installed ?? true;
 
@@ -313,7 +332,7 @@ export default function VsCodeIde({
     try {
       let vm = linuxRef.current.vm;
       if (!vm) {
-        linuxRef.current.booting ||= createKernel({ distro: new URL(`${import.meta.env.BASE_URL}terminal/debian.erofs`, document.baseURI), mounts: { '/work': linuxRef.current.fs }, memoryMiB: 1024 });
+        linuxRef.current.booting ||= createKernel({ distro: new URL(`${import.meta.env.BASE_URL}terminal/debian.erofs`, document.baseURI), mounts: { '/work': linuxRef.current.fs }, net: wispBackend('wss://wisp.unkernel.dev'), memoryMiB: 1024 });
         vm = await linuxRef.current.booting;
         linuxRef.current.vm = vm;
         linuxRef.current.booting = null;
@@ -991,7 +1010,8 @@ export default function VsCodeIde({
 
           {/* Bottom Panel: Problems, Output, Interactive Terminal */}
           {panelOpen && (
-            <div className="vsc-bottom-panel">
+            <div className="vsc-bottom-panel" style={{ height: panelHeight }}>
+              <div className="vsc-panel-resize" role="separator" aria-label="Промени височината на долния панел" aria-orientation="horizontal" title="Плъзни, за да промениш височината на терминала" onPointerDown={(event) => { event.preventDefault(); panelDragRef.current = { y: event.clientY, height: panelHeight }; }} />
               <div className="vsc-panel-tabs">
                 <button
                   type="button"
