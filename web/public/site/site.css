@@ -544,6 +544,129 @@ body {
   }
 }
 
+/* Phone and tablet layouts */
+@media (max-width: 900px) {
+  .site-header-inner,
+  #site-content,
+  .site-footer-inner {
+    width: min(100% - 40px, 1140px);
+  }
+
+  .site-header-inner { gap: 16px; }
+  .site-header-actions { gap: 8px; }
+  #site-nav { gap: 2px; }
+  #site-nav a,
+  .site-nav-dropdown summary { padding: 9px 10px; }
+
+  .article-body:has([style*="grid"]),
+  .article-body:has([style*="flex"]) {
+    overflow-wrap: anywhere;
+  }
+
+  .article-body table { font-size: 13px; }
+  .article-body th,
+  .article-body td { padding: 10px 12px; }
+}
+
+@media (max-width: 720px) {
+  .site-header-inner,
+  #site-content,
+  .site-footer-inner {
+    width: calc(100% - 32px);
+  }
+
+  .site-header-inner {
+    padding-block: max(10px, env(safe-area-inset-top)) 10px;
+    gap: 8px;
+  }
+
+  .site-brand { min-width: 0; gap: 8px; }
+  .site-brand-logo { max-width: 132px; max-height: 40px; }
+  .site-header-actions { align-items: center; gap: 6px; }
+  #site-nav {
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  #site-nav::-webkit-scrollbar { display: none; }
+  #site-nav a,
+  .site-nav-dropdown summary { min-height: 42px; display: inline-flex; align-items: center; white-space: nowrap; }
+  .site-nav-dropdown { flex: 0 0 auto; }
+
+  #site-content {
+    overflow-wrap: anywhere;
+    padding-bottom: max(48px, env(safe-area-inset-bottom));
+  }
+
+  .article-header { padding-bottom: 24px; }
+  .article-title { line-height: 1.08; }
+  .article-body blockquote { margin-inline: 0; padding: 12px 16px; }
+  .article-body pre { max-width: 100%; padding: 14px; }
+  .article-body table {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    overscroll-behavior-inline: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .article-body th,
+  .article-body td { white-space: normal; }
+  .site-empty { margin: 20px auto; padding: 32px 20px; }
+  .site-update-notice {
+    right: max(12px, env(safe-area-inset-right));
+    bottom: max(12px, env(safe-area-inset-bottom));
+    left: max(12px, env(safe-area-inset-left));
+    max-width: none;
+    flex-wrap: wrap;
+  }
+}
+
+/* Landscape phones have little vertical space; keep the header compact. */
+@media (max-width: 900px) and (orientation: landscape) and (max-height: 520px) {
+  .site-header-inner {
+    min-height: 54px;
+    padding-block: 6px;
+  }
+  .site-brand-logo { max-height: 34px; }
+  #site-content { padding-block: 28px 40px; }
+  .article-header { margin-bottom: 24px; }
+  .site-search-panel { max-height: calc(100dvh - 70px); overflow-y: auto; }
+}
+
+/* Tablet portrait and landscape */
+@media (min-width: 721px) and (max-width: 1024px) {
+  .site-header-inner,
+  #site-content,
+  .site-footer-inner {
+    width: min(100% - 48px, 960px);
+  }
+  .site-header-inner { min-height: 68px; gap: 14px; }
+  .site-header-actions { gap: 8px; }
+  #site-nav { flex-wrap: nowrap; }
+  #site-nav a,
+  .site-nav-dropdown summary { padding-inline: 9px; }
+  #site-content { padding-block: clamp(40px, 6vw, 68px); }
+  .article-header,
+  .article-body { max-width: min(100%, 760px); }
+  .article-body:has(section),
+  .article-body:has([style*="grid"]),
+  .article-body:has([style*="flex"]) { max-width: 100%; }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .theme-toggle { width: 42px; height: 42px; }
+  #site-nav a,
+  .site-nav-dropdown summary,
+  .site-nav-dropdown-menu a { min-height: 42px; }
+  .site-search-submit { min-width: 44px; min-height: 44px; }
+  .site-update-notice button { min-height: 42px; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after {
