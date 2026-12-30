@@ -190,7 +190,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
   const [leftTab, setLeftTab] = useState('insert'); // insert | layouts | layers | themes
   const [rightTab, setRightTab] = useState('design'); // design | page
   const [leftOpen, setLeftOpen] = useState(true);
-  const [rightOpen, setRightOpen] = useState(true);
+  const [rightOpen, setRightOpen] = useState(() => !window.matchMedia('(max-width: 680px)').matches);
   const [navTool, setNavTool] = useState('select'); // 'select' | 'hand'
   const [device, setDevice] = useState('Desktop');
   const [zoom, setZoom] = useState(100);
@@ -990,7 +990,11 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
             className={`studio-icon-btn studio-panel-toggle ${leftOpen ? 'active' : ''}`}
             title={leftOpen ? 'Скрий левия панел' : 'Покажи левия панел'}
             aria-expanded={leftOpen}
-            onClick={() => setLeftOpen(!leftOpen)}
+            onClick={() => {
+              const next = !leftOpen;
+              setLeftOpen(next);
+              if (next && window.matchMedia('(max-width: 680px)').matches) setRightOpen(false);
+            }}
           >
             <i className="fa-solid fa-table-columns" />
           </button>
@@ -999,7 +1003,11 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
             className={`studio-icon-btn studio-panel-toggle ${rightOpen ? 'active' : ''}`}
             title={rightOpen ? 'Скрий десния панел' : 'Покажи десния панел'}
             aria-expanded={rightOpen}
-            onClick={() => setRightOpen(!rightOpen)}
+            onClick={() => {
+              const next = !rightOpen;
+              setRightOpen(next);
+              if (next && window.matchMedia('(max-width: 680px)').matches) setLeftOpen(false);
+            }}
           >
             <i className="fa-solid fa-sliders" />
           </button>
@@ -1025,6 +1033,7 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
                 else {
                   setLeftTab(id);
                   setLeftOpen(true);
+                  if (window.matchMedia('(max-width: 680px)').matches) setRightOpen(false);
                 }
               }}
             >
@@ -1118,7 +1127,11 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
             type="button"
             className="studio-edge-arrow left"
             title={leftOpen ? 'Скрий левия панел' : 'Покажи левия панел'}
-            onClick={() => setLeftOpen(!leftOpen)}
+            onClick={() => {
+              const next = !leftOpen;
+              setLeftOpen(next);
+              if (next && window.matchMedia('(max-width: 680px)').matches) setRightOpen(false);
+            }}
           >
             <i className={`fa-solid fa-chevron-${leftOpen ? 'left' : 'right'}`} />
           </button>
@@ -1177,7 +1190,11 @@ export default function StudioEditor({ value, onChange, sidebarContent, pageTabL
             type="button"
             className="studio-edge-arrow right"
             title={rightOpen ? 'Скрий десния панел' : 'Покажи десния панел'}
-            onClick={() => setRightOpen(!rightOpen)}
+            onClick={() => {
+              const next = !rightOpen;
+              setRightOpen(next);
+              if (next && window.matchMedia('(max-width: 680px)').matches) setLeftOpen(false);
+            }}
           >
             <i className={`fa-solid fa-chevron-${rightOpen ? 'right' : 'left'}`} />
           </button>
