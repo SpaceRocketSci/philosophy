@@ -120,6 +120,11 @@ h2 { font: 700 28px var(--serif); letter-spacing: -0.8px; margin: 10px 0 8px; }
   position: sticky;
   top: 0;
   height: 100vh;
+  height: 100dvh;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 .sidebar .brand { padding: 0 10px 24px; }
 .workspace {
@@ -162,6 +167,8 @@ h2 { font: 700 28px var(--serif); letter-spacing: -0.8px; margin: 10px 0 8px; }
 }
 .nav button:hover { background: var(--bg); color: var(--ink); }
 .nav button.active { background: #eaf2ed; color: var(--green); font-weight: 600; }
+.nav button:focus { outline: none; }
+.nav button:focus-visible { outline: 2px solid color-mix(in srgb, var(--green) 72%, white); outline-offset: 2px; }
 .nav-icon { font-size: 14px; width: 17px; text-align: center; }
 .sidebar-bottom { margin-top: auto; display: flex; flex-direction: column; gap: 12px; }
 .view-site-btn { width: 100%; }
